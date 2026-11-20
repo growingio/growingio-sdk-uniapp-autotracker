@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.growingio.unimp">
+    <application>
+        <provider
+            android:name="com.growingio.unimp.BridgeProvider"
+            android:authorities="${applicationId}.growingio.unimp"
+            android:exported="false" />
+    </application>
+</manifest>
