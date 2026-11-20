@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+          package="com.growingio.unimp.demo">
+    <application android:networkSecurityConfig="@xml/gio_unimp_test_network" />
+</manifest>

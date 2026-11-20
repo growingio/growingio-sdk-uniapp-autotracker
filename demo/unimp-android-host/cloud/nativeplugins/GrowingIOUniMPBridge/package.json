@@ -1,0 +1,25 @@
+{
+  "name": "GrowingIO UniMP Bridge",
+  "id": "GrowingIOUniMPBridge",
+  "version": "0.2.0",
+  "description": "UniMP Android test host and guest bridge",
+  "_dp_type": "nativeplugin",
+  "_dp_nativeplugin": {
+    "android": {
+      "integrateType": "aar",
+      "hooksClass": "com.growingio.unimp.demo.DemoAppHook",
+      "plugins": [
+        {
+          "type": "module",
+          "name": "GrowingIOUniMPBridge",
+          "class": "com.growingio.unimp.GrowingIOUniMPBridge"
+        },
+        {
+          "type": "module",
+          "name": "GrowingIOUniMPBridge-Host",
+          "class": "com.growingio.unimp.demo.HostControlModule"
+        }
+      ]
+    }
+  }
+}
