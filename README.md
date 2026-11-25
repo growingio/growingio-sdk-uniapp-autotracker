@@ -191,7 +191,13 @@ export default defineConfig(async () => {
 
 插桩始终以「业务行为不变」为前提。无法安全分析的复杂表达式、动态事件、自定义组件等会保持源码原样，不会擅自改写业务逻辑。
 
-分享、曝光、ABTest、多实例和事件计时器不包含在本次小程序交付能力内；原生 uniMP 打通采用独立宿主契约，不能按本小程序接入方式使用。
+分享、曝光、ABTest、多实例和事件计时器不包含在本次小程序交付能力内。
+
+## 内嵌 uniMP
+
+将传统 uni-app Vue 3 项目打成 `.wgt` 交给宿主打开时，客体以 `runtime: 'unimp'` 初始化。客体提交页面浏览、手动事件、自动交互和身份操作，宿主 GrowingIO SDK 负责补齐统一身份与会话、入队和上传。事件的 `domain` 取实际客体 AppID。身份写入由宿主按客体授权。
+
+Android 和 iOS 使用 `native-module`，鸿蒙使用 `uni-mp-event`。客体的项目、数据源和 `idMapping` 须与宿主配置一致。各端的宿主注册、示例工程和测试包构建见 [UniMP 接入与联调](https://github.com/growingio/gio-uniapp-autotracker/blob/develop/integrations/unimp/README.md)。
 
 ## 隐私与敏感数据
 
