@@ -1,0 +1,33 @@
+{
+  "name": "GrowingIO UniMP Bridge",
+  "id": "GrowingIOUniMPBridge",
+  "version": "0.3.0",
+  "description": "GrowingIO iOS tracker and UniMP lifecycle test controls",
+  "_dp_type": "nativeplugin",
+  "_dp_nativeplugin": {
+    "ios": {
+      "integrateType": "library",
+      "plugins": [
+        { "type": "module", "name": "GrowingIOUniMPBridge", "class": "GrowingIOUniMPBridge" },
+        { "type": "module", "name": "GrowingIOUniMPBridge-Host", "class": "GIOUniMPDemoModule" }
+      ],
+      "frameworks": [
+        "CoreTelephony.framework",
+        "Network.framework",
+        "Security.framework",
+        "SystemConfiguration.framework",
+        "libc++.tbd",
+        "libsqlite3.tbd",
+        "libz.tbd"
+      ],
+      "deploymentTarget": "15.0",
+      "validArchitectures": ["arm64"],
+      "plists": {
+        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
+        "NSLocalNetworkUsageDescription": "连接局域网的 GrowingIO 测试 Collector。",
+        "GIOUniMPDemoFixture": "uniapp",
+        "GIOUniMPDemoCollector": "http://127.0.0.1:18799"
+      }
+    }
+  }
+}

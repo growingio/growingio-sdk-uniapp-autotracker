@@ -1,0 +1,55 @@
+--- GrowingEventManager.m
++++ GrowingEventManager.m
+@@ -18,6 +18,7 @@
+ //  limitations under the License.
+
+ #import "GrowingTrackerCore/Event/GrowingEventManager.h"
++#import "GIOUniMPEncoding.h"
+ #import "GrowingTrackerCore/Event/GrowingDataTraffic.h"
+ #import "GrowingTrackerCore/Event/GrowingEventChannel.h"
+ #import "GrowingTrackerCore/FileStorage/GrowingFileStorage.h"
+@@ -59,6 +60,16 @@
+
+ @implementation GrowingEventManager
+
++// The normal host channel map remains owned by the configured SDK codec.
++- (GrowingEventChannel *)gioUniMPJSONChannelForEvent:(NSString *)eventType {
++    for (GrowingEventChannel *channel in self.allEventChannels) {
++        if (channel.persistenceType == GrowingEventPersistenceTypeJSON && [channel.eventTypes containsObject:eventType]) {
++            return channel;
++        }
++    }
++    return nil;
++}
++
+ #pragma mark - Init
+
+ static GrowingEventManager *sharedInstance = nil;
+@@ -293,12 +304,14 @@
+
+     NSData *rawEvents = nil;
+     GrowingTrackConfiguration *trackConfiguration = GrowingConfigurationManager.sharedInstance.trackConfiguration;
+-    if ((channel.persistenceType == GrowingEventPersistenceTypeJSON && trackConfiguration.useProtobuf) ||
+-        (channel.persistenceType == GrowingEventPersistenceTypeProtobuf && !trackConfiguration.useProtobuf)) {
++    BOOL losslessJSON = channel.persistenceType == GrowingEventPersistenceTypeJSON && trackConfiguration.useProtobuf && GIOUniMPNeedsJSON(events);
++    BOOL useProtobuf = trackConfiguration.useProtobuf && !losslessJSON;
++    if ((channel.persistenceType == GrowingEventPersistenceTypeJSON && useProtobuf) ||
++        (channel.persistenceType == GrowingEventPersistenceTypeProtobuf && !useProtobuf)) {
+         // 该channel的持久化数据格式与配置不同，需要转换为配置的数据格式
+         // 先转成jsonObject，再转成对应格式
+         Class<GrowingEventDatabaseService> dbClass = nil;
+-        if (trackConfiguration.useProtobuf) {
++        if (useProtobuf) {
+             dbClass =
+                 [[GrowingServiceManager sharedInstance] serviceImplClass:@protocol(GrowingPBEventDatabaseService)];
+         } else {
+@@ -335,7 +348,8 @@
+     }
+
+     channel.isUploading = YES;
+-    NSObject<GrowingRequestProtocol> *eventRequest = [[GrowingEventRequest alloc] initWithEvents:rawEvents];
++    Class requestClass = losslessJSON ? GIOUniMPJSONRequest.class : GrowingEventRequest.class;
++    NSObject<GrowingRequestProtocol> *eventRequest = [[requestClass alloc] initWithEvents:rawEvents];
+     [service sendRequest:eventRequest
+               completion:^(NSHTTPURLResponse *_Nonnull httpResponse, NSData *_Nonnull data, NSError *_Nonnull error) {
+                   if (error) {
