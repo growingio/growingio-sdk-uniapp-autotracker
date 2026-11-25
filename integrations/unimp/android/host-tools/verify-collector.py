@@ -1,4 +1,4 @@
-"""Verify the Android test fixture's redacted SDK upload receipts."""
+"""Verify redacted SDK upload receipts for a UniMP test host."""
 
 import argparse
 import json
@@ -6,7 +6,11 @@ from pathlib import Path
 
 
 GUEST = "__UNI__834057E"
-HOSTS = {"native": "com.example.unimpdemo", "cloud": "com.example.giounimpm0host"}
+HOSTS = {
+    "Android": {"native": "com.example.unimpdemo", "cloud": "com.example.giounimpm0host"},
+    "iOS": {"native": "com.example.giounimpm0host.iosnative", "cloud": "com.growingio.analytics"},
+    "HarmonyOS": {"native": "com.growingio.unimp.harmonyhost", "uniapp": "com.growingio.unimp.harmonyuniapp"},
+}
 CUSTOM_IDENTITIES = {
     "unimp_android_first": "host",
     "unimp_android_after_login_a": "A",
@@ -29,16 +33,18 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def check(batches, fixture, retry):
+def check(batches, fixture, retry, platform="Android", build="B01", host_domain=None):
+    domain = host_domain or HOSTS[platform].get(fixture)
+    require(domain, "Unknown test host for the selected platform")
     require(not any(batch["passwordLeak"] for batch in batches), "Password marker reached Collector")
     uploaded = [event for batch in batches if batch["status"] == 204 for event in batch["events"]]
-    host = [event for event in uploaded if event["origin"] == HOSTS[fixture]
+    host = [event for event in uploaded if event["origin"] == domain and event["platform"] == platform
             and event.get("eventName") == "uni_mp_host_control"
             and event["identity"] == event["identityKey"] == "host"]
     require(host, "Host control event missing")
     start_time = min(event["timestamp"] for event in host)
     guest = [event for event in uploaded if event["origin"] == GUEST and event["timestamp"] >= start_time]
-    require(all(event["platform"] == "Android" and event["dataSourceId"] == "unimp-android"
+    require(all(event["platform"] == platform and event["dataSourceId"] == "unimp-android"
                 for event in guest), "Guest attribution mismatch")
 
     pages = [event for event in guest if event["eventType"] == "PAGE"]
@@ -58,7 +64,7 @@ def check(batches, fixture, retry):
         require(len(matches) == 1, f"Expected one successful upload for {name}, got {len(matches)}")
         event = matches[0]
         require(event["identity"] == event["identityKey"] == identity, f"Wrong execution-time identity for {name}")
-        require(event.get("fixtureBuild") == "B01", f"Wrong guest build for {name}")
+        require(event.get("fixtureBuild") == build, f"Wrong guest build for {name}")
         query = "from=home" if name == "unimp_android_detail" else None
         require(event.get("query") == query, f"Unexpected page query for {name}")
         check_link(event)
@@ -81,9 +87,9 @@ def check(batches, fixture, retry):
     recovered = []
     if retry:
         refused = [event for batch in batches if batch["status"] == 503 for event in batch["events"]
-                   if event["timestamp"] >= start_time]
+                   if event["origin"] == GUEST and event["timestamp"] >= start_time]
         recovered = sorted({event["eventSequenceId"] for event in refused if event in uploaded})
-        require(recovered, "No rejected HTTP batch was later successfully delivered")
+        require(recovered, "No rejected guest event was later successfully delivered")
     return {"host": fixture, "guestPages": page_count, "guestCustomEvents": len(custom_sequences),
             "nativeEventTypes": sorted({event["eventType"] for event in guest}),
             "guestSequences": custom_sequences, "retriedSequences": recovered, "passwordLeak": False}
@@ -92,11 +98,14 @@ def check(batches, fixture, retry):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--collector-log", type=Path, required=True)
-    parser.add_argument("--host", choices=HOSTS, required=True)
+    parser.add_argument("--host", choices=("native", "cloud", "uniapp"), required=True)
+    parser.add_argument("--platform", choices=HOSTS, default="Android")
+    parser.add_argument("--build", default="B01")
+    parser.add_argument("--host-domain")
     parser.add_argument("--after-line", type=int, default=0)
     parser.add_argument("--through-line", type=int)
     parser.add_argument("--expect-retry", action="store_true")
     args = parser.parse_args()
     lines = args.collector_log.read_text().splitlines()[args.after_line:args.through_line]
-    report = check([json.loads(line) for line in lines], args.host, args.expect_retry)
+    report = check([json.loads(line) for line in lines], args.host, args.expect_retry, args.platform, args.build, args.host_domain)
     print(json.dumps(report, indent=2, ensure_ascii=False))

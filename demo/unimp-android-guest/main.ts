@@ -1,14 +1,14 @@
 import { createSSRApp } from 'vue'
 import gdp from '@/uni_modules/gio-uniapp-autotracker/index.js'
 import App from './App.vue'
-import { guestStatus, reportError, reportReady } from './sdk-state'
+import { guestStatus, guestTransport, reportError, reportReady } from './sdk-state'
 
 export function createApp() {
   const app = createSSRApp(App)
   const registered = gdp('registerPlugins', [
     { name: 'gioEventAutoTracking' },
     { name: 'gioHybridAdapter', options: {
-      transport: 'native-module', penetrateHybrid: true, onReady: reportReady, onError: reportError,
+      transport: guestTransport, penetrateHybrid: true, onReady: reportReady, onError: reportError,
     } },
   ])
   const initialized = registered && gdp('init', 'gio-unimp-android', 'unimp-android', {

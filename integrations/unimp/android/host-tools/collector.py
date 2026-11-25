@@ -1,4 +1,4 @@
-"""Receive the Android fixture's JSON uploads over a local adb reverse port."""
+"""Receive and redact UniMP fixture uploads from an adb reverse port or a test LAN."""
 
 import argparse
 import gzip
@@ -12,6 +12,15 @@ from urllib.parse import urlsplit
 
 MAX_BODY = 2 * 1024 * 1024
 COLLECT = "/v3/projects/gio-unimp-android/collect"
+DEMO_DOMAINS = {
+    "__UNI__834057E", "com.example.giounimpm0host", "com.example.unimpdemo",
+    "com.example.giounimpm0host.iosnative", "com.growingio.analytics",
+    "com.growingio.unimp.harmonyhost", "com.growingio.unimp.harmonyuniapp",
+}
+BUILD_MARKERS = {
+    "GIO-UNIMP-ANDROID-20261120-B01": "B01",
+    "GIO-UNIMP-MOBILE-20261120-C01": "C01",
+}
 ID_LABELS = {"unimp-user-a": "A", "unimp-user-b": "B", "fixture-host": "host"}
 KEY_LABELS = {"unimp-user-key-a": "A", "unimp-user-key-b": "B", "fixture-key": "host"}
 ELEMENTS = ("auto-click", "auto-switch", "auto-picker", "auto-input", "auto-password", "auto-sensitive")
@@ -29,13 +38,13 @@ def identity_label(value, labels):
     return labels.get(value, "other") if isinstance(value, str) else "other"
 
 
-def summarize(event, sessions):
+def summarize(event, sessions, domains):
     fields = ("eventType", "eventSequenceId", "timestamp", "pageShowTimestamp", "platform", "dataSourceId")
     summary = {key: event[key] for key in fields if key in event}
     if event.get("appState") in ("FOREGROUND", "BACKGROUND"):
         summary["appState"] = event["appState"]
     domain = event.get("domain")
-    summary["origin"] = domain if domain in ("__UNI__834057E", "com.example.giounimpm0host", "com.example.unimpdemo") else "other"
+    summary["origin"] = domain if isinstance(domain, str) and domain in domains else "other"
     if event.get("eventName") in NAMES:
         summary["eventName"] = event["eventName"]
     if event.get("path") in ("/pages/home/index", "/pages/detail/index", "pages/home/index", "pages/detail/index"):
@@ -62,16 +71,17 @@ def summarize(event, sessions):
             summary["textState"] = "present"
     attributes = event.get("attributes") or {}
     fixture = attributes.get("fixture")
-    if fixture in ("native", "uniapp"):
-        summary["fixture"] = "cloud" if fixture == "uniapp" else fixture
+    if fixture in ("native", "uniapp", "harmony"):
+        summary["fixture"] = "cloud" if fixture == "uniapp" and event.get("platform") == "Android" else fixture
     if attributes.get("demo_stage") == "android_guest" and attributes.get("demo_plan") == "unimp":
         summary["fixtureAttributes"] = True
-    if attributes.get("build") == "GIO-UNIMP-ANDROID-20261120-B01":
-        summary["fixtureBuild"] = "B01"
+    build = attributes.get("build")
+    if isinstance(build, str) and build in BUILD_MARKERS:
+        summary["fixtureBuild"] = BUILD_MARKERS[build]
     return summary
 
 
-def serve(port, output, hold_file):
+def serve(bind_address, port, output, hold_file, domains):
     sessions = {}
 
     class Handler(BaseHTTPRequestHandler):
@@ -103,7 +113,7 @@ def serve(port, output, hold_file):
                 suppressed = hold_file is not None and hold_file.exists()
                 entry = {"receivedAt": int(time.time() * 1000), "status": 503 if suppressed else 204,
                          "count": len(events), "passwordLeak": b"giowgtsecret" in data,
-                         "events": [summarize(event, sessions) for event in events]}
+                         "events": [summarize(event, sessions, domains) for event in events]}
             except (ValueError, TypeError, AttributeError, OSError, EOFError):
                 self.respond(400)
                 print("Rejected malformed fixture batch", flush=True)
@@ -112,15 +122,17 @@ def serve(port, output, hold_file):
                 log.write(json.dumps(entry, ensure_ascii=False) + "\n")
             self.respond(entry["status"])
 
-    with HTTPServer(("127.0.0.1", port), Handler) as server:
-        print(f"Listening on 127.0.0.1:{port}", flush=True)
+    with HTTPServer((bind_address, port), Handler) as server:
+        print(f"Listening on {bind_address}:{port}", flush=True)
         server.serve_forever()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bind-address", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=18799)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--hold-file", type=Path)
+    parser.add_argument("--host-domain", action="append", default=[])
     args = parser.parse_args()
-    serve(args.port, args.output, args.hold_file)
+    serve(args.bind_address, args.port, args.output, args.hold_file, DEMO_DOMAINS | set(args.host_domain))
