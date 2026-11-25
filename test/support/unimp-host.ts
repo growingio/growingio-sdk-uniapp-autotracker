@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 import { UniMPRuntime, type UniMPDependencies } from '../../src/plugins/gioHybridAdapter/runtime.js'
-import { HYBRID_EVENTS, type HybridOptions, type HostGate, type UniMPHostPort, type UniMPRequest, type UniMPConfig } from '../../src/plugins/gioHybridAdapter/contract.js'
+import { HYBRID_EVENTS, type HelloPayload, type HybridOptions, type HostGate, type UniMPHostPort, type UniMPRequest, type UniMPConfig } from '../../src/plugins/gioHybridAdapter/contract.js'
 import { testAutoTrackProfile } from './autotrack-fixture.js'
 
 export const unimpConfig = { runtime: 'unimp' as const, appId: '__UNI__test', accountId: 'account', dataSourceId: 'source', idMapping: true }
@@ -22,6 +22,7 @@ export class NativeExecutor implements UniMPHostPort {
   public disposed = false
   private highestRequest = 0
   private page: { id?: string; path: unknown; query: unknown } | null = null
+  public constructor(private readonly platform: HelloPayload['platform'] = 'Android') {}
   public request(request: UniMPRequest, done: (reply: unknown) => void): void { this.calls.push({ request: structuredClone(request), done }) }
   public dispose(): void { this.disposed = true }
   public execute(index = this.calls.length - 1): unknown {
@@ -36,7 +37,7 @@ export class NativeExecutor implements UniMPHostPort {
       this.generation = generation; this.connectionId = `connection-${generation}`; this.page = null; this.highestRequest = requestId
       const { sdkVersion: _, ...identity } = request.payload
       return call.result = { ...header, status: 'ok', connectionId: this.connectionId, payload: { ...identity,
-        hostType: 'native', platform: 'Android', nativeSdkVersion: '4.4.0', host: { ...this.gate }, events: [...HYBRID_EVENTS], identityWrite: this.identityWrite } }
+        hostType: 'native', platform: this.platform, nativeSdkVersion: '4.4.0', host: { ...this.gate }, events: [...HYBRID_EVENTS], identityWrite: this.identityWrite } }
     }
     if (generation !== this.generation || request.connectionId !== this.connectionId) return call.result = rejection('stale_connection')
     if (requestId <= this.highestRequest) return call.result = rejection('duplicate_request')
@@ -49,7 +50,7 @@ export class NativeExecutor implements UniMPHostPort {
       const { event, pageViewId } = request.payload
       if (event.eventType === 'PAGE') this.page = { id: pageViewId, path: event.path, query: event.query }
       else if (pageViewId !== undefined && (this.page?.id !== pageViewId || this.page.path !== event.path || this.page.query !== event.query)) return call.result = rejection('page_unavailable')
-      this.events.push({ ...event, deviceId: 'native-device', userId: this.userId, userKey: this.userKey, sessionId: 'native-session', domain: request.instanceId === '' ? '' : unimpConfig.appId, platform: 'Android' })
+      this.events.push({ ...event, deviceId: 'native-device', userId: this.userId, userKey: this.userKey, sessionId: 'native-session', domain: request.instanceId === '' ? '' : unimpConfig.appId, platform: this.platform })
     }
     return call.result = { ...header, connectionId: this.connectionId, status: request.method === 'dispatchEvent' ? 'accepted' : 'ok', host: { ...this.gate } }
   }

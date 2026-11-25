@@ -157,8 +157,10 @@ describe('uniMP identity FIFO and failure recovery', () => {
     expect(f.runtime.setUserId('A')).toBe(false); expect(f.runtime.setUserAttributes(badProperties())).toBe(false)
     expect(f.runtime.track('allowed')).toBe(true)
     const other = hybridFixture(); await other.connect(false)
-    for (const id of [null, 123, '\ud800', 'a'.repeat(1001)]) expect(other.runtime.setUserId(id)).toBe(false)
+    for (const id of [null, 123, '\ud800', 'a'.repeat(1001), '😀'.repeat(501)]) expect(other.runtime.setUserId(id)).toBe(false)
     expect(other.runtime.setUserId('A', {})).toBe(false)
+    expect(other.runtime.setUserId('A', '😀'.repeat(501))).toBe(false)
+    expect(other.runtime.setUserId('😀'.repeat(248), 'ok')).toBe(true)
     expect(other.runtime.track('still_allowed')).toBe(true)
     const native = new NativeExecutor()
     const runtime = new UniMPRuntime({ port: native, clock: { now: () => 100 }, instanceIdFactory: () => 'guest',

@@ -4,7 +4,7 @@ import { BuiltinPluginRegistry, type GioBuiltinPlugin } from '../../core/lifecyc
 import type { AppEntrySnapshot } from '../../core/dataStore/app.js'
 import { PageStore, type PageLoadInput, type PageSnapshot } from '../../core/dataStore/page.js'
 import { isValidCustomEventName, normalizeAttributes, type ProtocolEvent } from '../../core/dataStore/protocol.js'
-import { updateIdentity } from '../../core/userStore.js'
+import { IDENTITY_VALUE_MAX_LENGTH, updateIdentity } from '../../core/userStore.js'
 import type { ClockPort } from '../../types/index.js'
 import { AutoTrackDispatcher } from '../gioEventAutoTracking/index.js'
 import type { AutoTrackCall, ChangeElement } from '../gioEventAutoTracking/contract.js'
@@ -119,8 +119,10 @@ export class UniMPRuntime {
     if (!this.baseGate() || !this.canWriteIdentity()) return false
     const update = updateIdentity({ deviceId: 'native-owned', userId: null, userKey: null }, userId, userKey, this.config!.idMapping)
     if (!update.ok) return false
-    if (update.userKeyIgnored && !this.ignoredKeyWarned) { this.ignoredKeyWarned = true; this.warn('userKey_ignored') }
     const identity = update.identity
+    // The native SDKs measure identity fields in UTF-16 code units.
+    if ((identity.userId?.length ?? 0) > IDENTITY_VALUE_MAX_LENGTH || (identity.userKey?.length ?? 0) > IDENTITY_VALUE_MAX_LENGTH) return false
+    if (update.userKeyIgnored && !this.ignoredKeyWarned) { this.ignoredKeyWarned = true; this.warn('userKey_ignored') }
     return this.enqueue(identity.userId === null ? { method: 'clearUserId', payload: {} }
       : { method: 'setUserId', payload: { userId: identity.userId, ...(identity.userKey === null ? {} : { userKey: identity.userKey }) } })
   }

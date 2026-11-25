@@ -20,9 +20,10 @@ describe('Native v1 protocol validation', () => {
     }
   })
   it.each([null, [], { transport: 'host-event' }, { penetrateHybrid: 1 }, { onReady: 1 }, { onError: true }, { unknown: true }])('rejects unsupported plugin options %j', value => expect(validHybridOptions(value)).toBe(false))
-  it('accepts only Native transport and typed callbacks', () => {
+  it('accepts the registered UniMP transports and typed callbacks', () => {
     expect(validHybridOptions(undefined)).toBe(true); expect(validHybridOptions({})).toBe(true)
     expect(validHybridOptions({ transport: 'native-module', penetrateHybrid: false, onReady: () => undefined, onError: () => undefined })).toBe(true)
+    expect(validHybridOptions({ transport: 'uni-mp-event' })).toBe(true)
   })
   it('counts UTF-8 bytes and validates bounded ASCII identifiers and counters', () => {
     expect(wireBytes('a中😀')).toBe(8)
@@ -42,7 +43,7 @@ describe('Native v1 protocol validation', () => {
     expect(result).toMatchObject({ kind: 'reply', reply: { payload: { host: { dataCollect: true } } } })
   })
   it.each([
-    { hostType: 'web' }, { appId: 'other' }, { accountId: 'other' }, { dataSourceId: 'other' }, { idMapping: false }, { platform: 'HarmonyOS' },
+    { hostType: 'web' }, { appId: 'other' }, { accountId: 'other' }, { dataSourceId: 'other' }, { idMapping: false }, { platform: 'Web' },
     { nativeSdkVersion: '' }, { nativeSdkVersion: 'x'.repeat(65) }, { nativeSdkVersion: 1 }, { dcloudSdkVersion: '' }, { dcloudSdkVersion: null },
     { identityWrite: 'true' }, { events: HYBRID_EVENTS.slice(1) }, { events: ['PAGE', 'PAGE', 'PAGE', 'PAGE', 'PAGE'] }, { events: ['future', ...HYBRID_EVENTS] },
     { events: 'PAGE' }, { host: null }, { host: { dataCollect: true, containerVisible: 1 } }, { host: { dataCollect: true, containerVisible: true, extra: true } }, { extra: true },

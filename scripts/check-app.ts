@@ -31,7 +31,13 @@ assert.equal(state.sourceHash, await sourceHash(), '源码已变化，请先重�
 const temporary = await mkdtemp(join(tmpdir(), 'gio-app-consumers-'))
 const reportDir = join(root, 'test-results/app-build')
 await mkdir(reportDir, { recursive: true })
-const results: Array<{ channel: string; runtime: string; platform: string; compilerVersion: string }> = []
+const results: Array<{ channel: string; runtime: string; platform: string; transport?: string; compilerVersion: string }> = []
+const appBuilds = [
+  { name: 'app', runtime: 'app', plugin: "{name:'gioNativeIdentifiers',options:{fields:['oaid','idfa']}}", marker: 'GrowingIOUniAppEnhance' },
+  { name: 'unimp', runtime: 'unimp', transport: 'native-module', plugin: "{name:'gioHybridAdapter',options:{transport:'native-module'}}", marker: 'GrowingIOUniMPBridge' },
+  // 鸿蒙 UniMP 加载标准 App WGT，鸿蒙独立 App 的 HAP 资源仍由 app-harmony 编译。
+  { name: 'unimp-harmony-wgt', runtime: 'unimp', transport: 'uni-mp-event', plugin: "{name:'gioHybridAdapter',options:{transport:'uni-mp-event'}}", marker: 'growingio.unimp.invoke' },
+] as const
 try {
   for (const channel of ['npm', 'uni_modules']) {
     const project = join(temporary, channel)
@@ -52,16 +58,17 @@ try {
     await writeFile(join(project, 'pages.json'), JSON.stringify({ pages: [{ path: 'pages/home/index' }] }))
     await writeFile(join(project, 'pages/home/index.vue'), `<script setup lang="ts">import gdp from ${JSON.stringify(entry)};const save=()=>gdp('track','app_compile');const open=()=>gdp('track','app_reference');const cities=[{name:'A'},{name:'B'}];</script><template><view><button id="save" @tap="save($event)">Save</button><button id="open" @tap.stop="open">Open</button><picker id="city" :range="cities" range-key="name" data-growing-track @change="save($event)">City</picker></view></template>`)
     await writeFile(join(project, 'vite.config.mjs'), `import uni from '@dcloudio/vite-plugin-uni';import {gioUniappAutoTrack} from ${JSON.stringify(vite)};export default {plugins:[gioUniappAutoTrack(),(uni.default??uni)()]}`)
-    for (const runtime of ['app', 'unimp']) {
-      await writeFile(join(project, 'main.js'), `import {createSSRApp} from 'vue';import App from './App.vue';import gdp from ${JSON.stringify(entry)};export function createApp(){const app=createSSRApp(App);gdp('registerPlugins',[{name:'gioEventAutoTracking'},${runtime === 'unimp' ? "{name:'gioHybridAdapter',options:{transport:'native-module'}}" : "{name:'gioNativeIdentifiers',options:{fields:['oaid','idfa']}}"}]);gdp('init','account','source',{uniVue:app,${runtime === 'unimp' ? "runtime:'unimp',appId:'guest'" : 'forceLogin:true'}});return {app}}`)
-      const output = join(project, 'output', runtime)
+    for (const build of appBuilds) {
+      const { name, runtime, plugin, marker } = build
+      await writeFile(join(project, 'main.js'), `import {createSSRApp} from 'vue';import App from './App.vue';import gdp from ${JSON.stringify(entry)};export function createApp(){const app=createSSRApp(App);gdp('registerPlugins',[{name:'gioEventAutoTracking'},${plugin}]);gdp('init','account','source',{uniVue:app,${runtime === 'unimp' ? "runtime:'unimp',appId:'guest'" : 'forceLogin:true'}});return {app}}`)
+      const output = join(project, 'output', name)
       const result = spawnSync(process.execPath, [cli, 'build', '-p', 'app', '--minify', 'esbuild'], {
         cwd: project, env: { ...process.env, NODE_ENV: 'production', UNI_PLATFORM: 'app', UNI_CLI_CONTEXT: project, VITE_ROOT_DIR: project, UNI_INPUT_DIR: project, UNI_OUTPUT_DIR: output },
         encoding: 'utf8', timeout: 60_000, maxBuffer: 10 * 1024 * 1024,
       })
       const log = `${result.stdout ?? ''}${result.stderr ?? ''}`
-      await writeFile(join(reportDir, `${compilerVersion}-${channel}-${runtime}.log`), log)
-      assert.equal(result.status, 0, `${channel}/${runtime}: ${result.error?.message ?? log}`)
+      await writeFile(join(reportDir, `${compilerVersion}-${channel}-${name}.log`), log)
+      assert.equal(result.status, 0, `${channel}/${name}: ${result.error?.message ?? log}`)
       assert.ok(!/(?:^|\n)(?:Error:|SyntaxError:|x Build failed|Build failed with errors)/.test(log), log)
       assert.ok(!log.includes('[gio-uniapp-autotrack]'), 'App 样例不应产生插桩告警')
       const service = await readFile(join(output, 'app-service.js'), 'utf8')
@@ -69,12 +76,13 @@ try {
       assert.match(service, /eventName:\s*["']open["']/, 'App 构建必须插桩带修饰符的函数引用')
       assert.match(service, /pickerRange:\s*\(\)\s*=>/, 'App 构建必须保留动态 picker range 的延迟读取')
       assert.equal(JSON.parse(await readFile(join(output, 'manifest.json'), 'utf8')).id, '__UNI__SDK_FIXTURE', '必须生成 App manifest')
-      assert.ok(service.includes(runtime === 'unimp' ? 'GrowingIOUniMPBridge' : 'GrowingIOUniAppEnhance'))
-      results.push({ channel, runtime, platform: 'app', compilerVersion })
-      console.log(`app_compile_passed:${channel}:${runtime}:${compilerVersion}`)
+      assert.ok(service.includes(marker))
+      const transport = 'transport' in build ? build.transport : undefined
+      if (transport !== undefined) assert.match(service, new RegExp(`transport:\\s*["']${transport}["']`))
+      results.push({ channel, runtime, platform: 'app', transport, compilerVersion })
+      console.log(`app_compile_passed:${channel}:${name}:${compilerVersion}`)
     }
     if (harmonyAvailable) {
-      // 鸿蒙只验证独立 App：uniMP 托管模式当前只有 Android / iOS 宿主 module。
       await writeFile(join(project, 'main.js'), `import {createSSRApp} from 'vue';import App from './App.vue';import gdp from ${JSON.stringify(entry)};export function createApp(){const app=createSSRApp(App);gdp('registerPlugins',[{name:'gioEventAutoTracking'}]);gdp('init','account','source',{uniVue:app});return {app}}`)
       const output = join(project, 'output', 'harmony')
       const result = spawnSync(process.execPath, [cli, 'build', '-p', 'app-harmony', '--minify', 'esbuild'], {

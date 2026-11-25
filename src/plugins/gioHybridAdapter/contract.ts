@@ -1,4 +1,5 @@
 import { normalizeInitOptions } from '../../constants/config.js'
+import type { AppPlatform } from '../../types/index.js'
 
 export const HYBRID_EVENTS = ['PAGE', 'CUSTOM', 'VIEW_CLICK', 'VIEW_CHANGE', 'LOGIN_USER_ATTRIBUTES'] as const
 export type HybridEventType = typeof HYBRID_EVENTS[number]
@@ -22,7 +23,7 @@ export type HybridError = Readonly<{
 }>
 export type HybridReady = Readonly<{ collecting: boolean; identityBlocked: boolean; canWriteIdentity: boolean }>
 export type HybridOptions = Readonly<{
-  transport?: 'native-module'
+  transport?: 'native-module' | 'uni-mp-event'
   penetrateHybrid?: boolean
   onReady?: (state: HybridReady) => void
   onError?: (error: HybridError) => void
@@ -47,7 +48,7 @@ export type Operation = Readonly<
 >
 export type UniMPRequest = Header & (Readonly<{ method: 'hello'; payload: Pick<UniMPConfig, 'appId' | 'accountId' | 'dataSourceId' | 'idMapping'> & { sdkVersion: string } }> | (Operation & { connectionId: string }))
 export type HelloPayload = Readonly<Pick<UniMPConfig, 'appId' | 'accountId' | 'dataSourceId' | 'idMapping'> & {
-  hostType: 'native'; platform: 'Android' | 'iOS'; nativeSdkVersion: string; dcloudSdkVersion?: string
+  hostType: 'native'; platform: AppPlatform; nativeSdkVersion: string; dcloudSdkVersion?: string
   host: HostGate; events: readonly HybridEventType[]; identityWrite: boolean
 }>
 export type UniMPReply = Header & Readonly<
@@ -78,7 +79,7 @@ export function validHybridOptions(value: unknown): value is HybridOptions {
   if (value === undefined) return true
   const input = record(value)
   return input !== null && Object.keys(input).every(key => ['transport', 'penetrateHybrid', 'onReady', 'onError'].includes(key))
-    && (input.transport === undefined || input.transport === 'native-module')
+    && (input.transport === undefined || input.transport === 'native-module' || input.transport === 'uni-mp-event')
     && (input.penetrateHybrid === undefined || typeof input.penetrateHybrid === 'boolean')
     && (input.onReady === undefined || typeof input.onReady === 'function') && (input.onError === undefined || typeof input.onError === 'function')
 }
@@ -163,7 +164,7 @@ export function validateReply(value: unknown, request: UniMPRequest, config: Uni
       if (input.status !== 'ok' || !asciiId(input.connectionId) || !keys(input, [...base, 'connectionId', 'payload']) || payload === null
         || !keys(payload, ['hostType', 'appId', 'accountId', 'dataSourceId', 'idMapping', 'platform', 'nativeSdkVersion', 'dcloudSdkVersion', 'host', 'events', 'identityWrite'])
         || payload.hostType !== 'native' || payload.appId !== config.appId || payload.accountId !== config.accountId || payload.dataSourceId !== config.dataSourceId || payload.idMapping !== config.idMapping
-        || !['Android', 'iOS'].includes(payload.platform as string) || !version(payload.nativeSdkVersion) || (payload.dcloudSdkVersion !== undefined && !version(payload.dcloudSdkVersion))
+        || !['Android', 'iOS', 'HarmonyOS'].includes(payload.platform as string) || !version(payload.nativeSdkVersion) || (payload.dcloudSdkVersion !== undefined && !version(payload.dcloudSdkVersion))
         || !hostGate(payload.host) || typeof payload.identityWrite !== 'boolean' || !Array.isArray(payload.events)
         || payload.events.length !== HYBRID_EVENTS.length || HYBRID_EVENTS.some(event => !(payload.events as unknown[]).includes(event))) return { kind: 'invalid' }
     } else if (input.status === 'unknown') {

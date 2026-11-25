@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NativeExecutor, hybridFlush } from '../support/unimp-host.js'
+import { HYBRID_MAX_BYTES } from '../../src/plugins/gioHybridAdapter/contract.js'
 import type { GioPluginRuntime } from '../../index.js'
 
 beforeEach(() => { vi.useFakeTimers(); vi.resetModules() })
@@ -87,6 +88,64 @@ describe('public advanced and uniMP entry', () => {
     hooks[0]!.onShow!.call({ $mpType: 'app' }, {}); native.reply(); await hybridFlush()
     expect(warning).toHaveBeenCalledWith('[GrowingIO]: callback_error')
     hooks[0]!.onHide!.call({ $mpType: 'app' })
+  })
+
+  it('handshakes and sends page-linked events through the HarmonyOS UniMP callback', async () => {
+    const native = new NativeExecutor('HarmonyOS')
+    const callbacks: Array<(response: string) => void> = []
+    const host = {
+      requireNativePlugin: vi.fn(), request: vi.fn(), getStorageSync: vi.fn(),
+      sendNativeEvent(name: string, wire: string, done: (response: string) => void) {
+        expect(this).toBe(host)
+        expect(name).toBe('growingio.unimp.invoke')
+        callbacks.push(done)
+        native.request(JSON.parse(wire), reply => done(JSON.stringify(reply)))
+      },
+    }
+    vi.stubGlobal('uni', host)
+    const { gdp } = await import('../../index.js')
+    const hooks: Record<string, Function>[] = []; const ready = vi.fn(); const error = vi.fn()
+    expect(gdp('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'uni-mp-event', onReady: ready, onError: error } }])).toBe(true)
+    expect(gdp('init', 'account', 'source', { runtime: 'unimp', appId: '__UNI__test', idMapping: true, uniVue: { mixin: value => hooks.push(value as Record<string, Function>) } })).toBe(true)
+    expect(native.calls).toHaveLength(0)
+    const app = { $mpType: 'app' }; const hook = hooks[0]!
+    hook.onShow!.call(app, {})
+    const page = { $mpType: 'page', $page: { route: 'pages/home' } }
+    hook.onLoad!.call(page, { q: '鸿蒙' }); hook.onShow!.call(page, {})
+    expect(native.calls.map(call => call.request.method)).toEqual(['hello'])
+    callbacks[0]!('{')
+    const reply = native.execute(0) as Record<string, unknown>
+    callbacks[0]!(JSON.stringify({ ...reply, padding: '中'.repeat(HYBRID_MAX_BYTES / 2) }))
+    callbacks[0]!(JSON.stringify({ ...reply, generation: 2 }))
+    await hybridFlush()
+    expect(ready).not.toHaveBeenCalled(); expect(error).not.toHaveBeenCalled()
+    native.reply(0)
+    expect(ready).not.toHaveBeenCalled()
+    await hybridFlush()
+    expect(ready).toHaveBeenCalledExactlyOnceWith({ collecting: true, identityBlocked: false, canWriteIdentity: true })
+    native.reply(); await hybridFlush()
+    expect(gdp('track', 'harmony_event', { message: '你好' })).toBe(true)
+    await hybridFlush(); native.reply(); await hybridFlush()
+    expect(native.events).toMatchObject([
+      { platform: 'HarmonyOS', domain: '__UNI__test', eventType: 'PAGE', path: 'pages/home', query: 'q=%E9%B8%BF%E8%92%99' },
+      { platform: 'HarmonyOS', domain: '__UNI__test', eventType: 'CUSTOM', path: 'pages/home', attributes: { message: '你好' } },
+    ])
+    expect(host.requireNativePlugin).not.toHaveBeenCalled()
+    expect(host.request).not.toHaveBeenCalled()
+    expect(host.getStorageSync).not.toHaveBeenCalled()
+    hook.onHide!.call(app)
+  })
+
+  it('reports a missing UniMP event API without loading the native module as a fallback', async () => {
+    const host = { requireNativePlugin: vi.fn() }; vi.stubGlobal('uni', host)
+    const { gdp } = await import('../../index.js')
+    const hooks: Record<string, Function>[] = []; const error = vi.fn()
+    expect(gdp('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'uni-mp-event', onError: error } }])).toBe(true)
+    expect(gdp('init', 'a', 's', { runtime: 'unimp', appId: 'guest', uniVue: { mixin: value => hooks.push(value as Record<string, Function>) } })).toBe(true)
+    hooks[0]!.onShow!.call({ $mpType: 'app' }, {}); await hybridFlush()
+    expect(error).toHaveBeenCalledExactlyOnceWith({ code: 'module_missing', phase: 'handshake', method: 'hello', outcome: 'not_sent' })
+    expect(gdp('track', 'not_sent')).toBe(false)
+    expect(host.requireNativePlugin).not.toHaveBeenCalled()
   })
 
   it('routes identify and embedded H5 snapshots through the unchanged App facade', async () => {
