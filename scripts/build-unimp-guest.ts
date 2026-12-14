@@ -49,7 +49,7 @@ try {
   assert.equal(String(compiled.version.code), versionCode)
   const service = await readFile(join(output, 'app-service.js'), 'utf8')
   const config = await readFile(join(output, 'app-config-service.js'), 'utf8')
-  for (const value of [marker, 'GrowingIOUniMPBridge', 'growingio.unimp.invoke', 'bindOpening', 'pages/home/index', 'pages/detail/index']) {
+  for (const value of [marker, '__gio_unimp_bridge__', 'pages/home/index', 'pages/detail/index']) {
     assert.ok(service.includes(value), `未在编译产物找到 ${value}`)
   }
   for (const route of ['pages/home/index', 'pages/detail/index']) assert.ok(config.includes(route), `未在 App 配置找到 ${route}`)

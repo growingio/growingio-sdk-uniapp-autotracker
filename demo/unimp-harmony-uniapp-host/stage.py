@@ -1,4 +1,4 @@
-"""Compile the uni-app host UI and stage it with the shared HarmonyOS native bridge."""
+"""Compile the uni-app host UI with gio-unimp-bridge UTS plugin and stage the HarmonyOS project."""
 
 import argparse
 import json
@@ -12,12 +12,14 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 NATIVE = HERE.with_name('unimp-harmony-host')
+UTS_BRIDGE = HERE.parents[1] / 'integrations/unimp/uts/uni_modules/gio-unimp-bridge'
 HOST_ID = '__UNI__9A5108E'
 
 
 def compile_host(compiler, temporary):
     project = temporary / 'project'
     shutil.copytree(HERE / 'uniapp', project)
+    shutil.copytree(UTS_BRIDGE, project / 'uni_modules/gio-unimp-bridge')
     modules = compiler / 'node_modules'
     vite = modules / '@dcloudio/vite-plugin-uni'
     compiler_version = json.loads((vite / 'package.json').read_text())['version']
@@ -34,15 +36,15 @@ def compile_host(compiler, temporary):
     for service in output.rglob('app-service.js'):
         manifest = service.with_name('manifest.json')
         if manifest.is_file() and json.loads(manifest.read_text()).get('id') == HOST_ID:
-            if not service.with_name('app-config-service.js').is_file() or 'GrowingIOUniMPHostDemo' not in service.read_text():
-                raise ValueError('uni-app host build is missing its runtime entry or host module')
+            if not service.with_name('app-config-service.js').is_file():
+                raise ValueError('uni-app host build is missing app-config-service.js')
             return service.parent
     raise ValueError('uni-app compiler did not emit the host resources')
 
 
 def stage():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--sdk', type=Path, required=True)
+    parser.add_argument('--sdk', type=Path, help='Optional local growingio-sdk-harmonyos checkout or HAR')
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--wgt', type=Path, required=True)
     parser.add_argument('--compiler', type=Path, required=True)
@@ -52,8 +54,10 @@ def stage():
     out = args.out.resolve()
     with tempfile.TemporaryDirectory(prefix='gio-unimp-host-') as temporary:
         www = compile_host(args.compiler.resolve(), Path(temporary))
-        cmd = [sys.executable, str(NATIVE / 'stage.py'), '--sdk', str(args.sdk), '--out', str(out),
+        cmd = [sys.executable, str(NATIVE / 'stage.py'), '--out', str(out),
                '--wgt', str(args.wgt), '--collector', args.collector]
+        if args.sdk is not None:
+            cmd.extend(['--sdk', str(args.sdk)])
         if args.template is not None:
             cmd.extend(['--template', str(args.template)])
         subprocess.run(cmd, check=True)

@@ -10,10 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import com.growingio.unimp.UniMPHost;
 import com.growingio.unimp.demo.DemoAnalytics;
-
-import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -35,7 +32,6 @@ public final class MainActivity extends Activity {
     // The guest can outlive a configuration change of the host controls.
     private static WeakReference<MainActivity> activeControls = new WeakReference<>(null);
     private static IUniMP guest;
-    private static String openingId;
     private static boolean installing;
 
     private LinearLayout controls;
@@ -74,7 +70,7 @@ public final class MainActivity extends Activity {
             DemoAnalytics.flush();
             status("已请求上传", "flush-requested");
         }));
-        status(DemoAnalytics.isReady() ? "GrowingIO 4.5.4 已就绪" : "GrowingIO 初始化失败", "host-started");
+        status(DemoAnalytics.isReady() ? "GrowingIO 已就绪" : "GrowingIO 初始化失败", "host-started");
     }
 
     @Override
@@ -134,57 +130,40 @@ public final class MainActivity extends Activity {
             status("已有未结束的客体", "open-busy");
             return;
         }
-        String requested = UniMPHost.open(APP_ID);
-        if (requested == null) {
-            status("已有未结束的客体", "open-busy");
-            return;
-        }
-        openingId = requested;
         try {
-            UniMPOpenConfiguration config = new UniMPOpenConfiguration();
-            config.extraData.put("growingioUniMP", new JSONObject().put("openingId", requested));
             SDK.setUniMPOnCloseCallBack(appId -> {
-                if (APP_ID.equals(appId)) MAIN.post(() -> finishClose(requested));
+                if (APP_ID.equals(appId)) MAIN.post(MainActivity::onGuestClosed);
             });
             SDK.setCapsuleCloseButtonClickCallBack(appId -> {
-                if (APP_ID.equals(appId)) MAIN.post(() -> close(requested));
+                if (APP_ID.equals(appId)) MAIN.post(MainActivity::close);
             });
-            guest = SDK.openUniMP(this, APP_ID, config);
-            if (guest == null) throw new IllegalStateException("Missing UniMP instance");
+            IUniMP opened = SDK.openUniMP(this, APP_ID, new UniMPOpenConfiguration());
+            if (opened == null) throw new IllegalStateException("Missing UniMP instance");
+            guest = opened;
             status("已请求打开客体", "open-requested");
-            if (scheduleClose) MAIN.postDelayed(() -> close(requested), CLOSE_DELAY_MS);
+            if (scheduleClose) {
+                MAIN.postDelayed(() -> {
+                    if (guest == opened) close();
+                }, CLOSE_DELAY_MS);
+            }
         } catch (Exception error) {
-            UniMPHost.close(APP_ID, requested);
-            UniMPHost.closed(APP_ID, requested);
-            openingId = null;
             guest = null;
             status("打开客体失败", "open-failed=" + error.getClass().getSimpleName());
         }
     }
 
     private static void close() {
-        if (openingId == null) {
+        if (guest == null) {
             status("没有待关闭的客体", "no-opening");
             return;
         }
-        close(openingId);
-    }
-
-    private static void close(String requested) {
-        if (!requested.equals(openingId) || guest == null) return;
-        UniMPHost.close(APP_ID, requested);
         boolean requestedClose = guest.closeUniMP();
         status(requestedClose ? "已请求关闭客体" : "关闭请求失败，可重试",
                 requestedClose ? "close-requested" : "close-failed");
     }
 
-    private static void finishClose(String requested) {
-        if (!requested.equals(openingId)) return;
-        // DCloud's global callback identifies only the appId. Check the current handle.
+    private static void onGuestClosed() {
         if (guest != null && guest.isRunning()) return;
-        UniMPHost.close(APP_ID, requested);
-        UniMPHost.closed(APP_ID, requested);
-        openingId = null;
         guest = null;
         status("客体已关闭", "closed");
     }

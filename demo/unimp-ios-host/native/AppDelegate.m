@@ -1,8 +1,6 @@
 #import "AppDelegate.h"
 #import "DCUniMP.h"
-#import "GrowingIOUniMPBridge.h"
 #import "ViewController.h"
-#import "WXSDKEngine.h"
 
 @implementation AppDelegate
 
@@ -10,7 +8,6 @@
     NSMutableDictionary *options = [launchOptions mutableCopy] ?: [NSMutableDictionary dictionary];
     options[@"debug"] = @YES;
     [DCUniMPSDKEngine initSDKEnvironmentWithLaunchOptions:options];
-    [WXSDKEngine registerModule:@"GrowingIOUniMPBridge" withClass:GrowingIOUniMPBridge.class];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[ViewController new]];
     [self.window makeKeyAndVisible];

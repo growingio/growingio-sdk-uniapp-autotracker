@@ -195,9 +195,38 @@ export default defineConfig(async () => {
 
 ## 内嵌 uniMP
 
-将传统 uni-app Vue 3 项目打成 `.wgt` 交给宿主打开时，客体以 `runtime: 'unimp'` 初始化。客体提交页面浏览、手动事件、自动交互和身份操作，宿主 GrowingIO SDK 负责补齐统一身份与会话、入队和上传。事件的 `domain` 取实际客体 AppID。身份写入由宿主按客体授权。
+将传统 uni-app Vue 3 项目打成 `.wgt` 交给宿主打开时，客体采用**无状态单向转发**模式，仅需在入口 `main.ts` 完成一次插件注册与初始化（`runtime: 'unimp'`），`App.vue` 无需编写任何桥接生命周期代码：
 
-Android 和 iOS 使用 `native-module`，鸿蒙使用 `uni-mp-event`。客体的项目、数据源和 `idMapping` 须与宿主配置一致。各端的宿主注册、示例工程和测试包构建见 [UniMP 接入与联调](https://github.com/growingio/gio-uniapp-autotracker/blob/develop/integrations/unimp/README.md)。
+```ts
+import { createSSRApp } from 'vue'
+import App from './App.vue'
+import gdp from 'gio-uniapp-sdk'
+
+export function createApp() {
+  const app = createSSRApp(App)
+
+  gdp('registerPlugins', [
+    { name: 'gioEventAutoTracking' },
+    { name: 'gioHybridAdapter' }, // 可选：{ penetrateHybrid?: boolean, transport?: 'auto' | 'host-event' | 'native-event' }
+  ])
+
+  gdp('init', 'account-id', 'data-source-id', {
+    runtime: 'unimp',
+    appId: '__UNI__834057E',
+    uniVue: app,
+    idMapping: true,
+    dataCollect: true,
+  })
+
+  return { app }
+}
+```
+
+- **客体通道**：`transport` 默认为 `'auto'`，通过固定事件名 `__gio_unimp_bridge__` 自动探测并优先调用 `uni.sendHostEvent`，否则回退 `uni.sendNativeEvent`；单条消息上限为 `256 KB`（UTF-8 字节数），事件不携带 `pageShowTimestamp`。
+- **宿主透传**：Android / iOS / HarmonyOS 原生宿主在 UniMP 事件回调中直接透传至三端原生 SDK 独立可选模块 `GrowingUniAppPlugin`；若宿主本身为集成原生 GrowingIO SDK 的 uni-app 移动端工程，可使用 `integrations/unimp/uts/uni_modules/gio-unimp-bridge` UTS 薄封装插件透传。
+- **数据归属与权限**：宿主原生 SDK 统一补齐设备身份、会话与序号，并以可信客体 `appId` 强制覆写事件 `domain`；白名单默认拒绝，身份写入由宿主按客体授权，客体 `idMapping` 须与宿主配置保持一致。
+
+三端原生宿主与 uni-app 宿主完整接入步骤见 [UniMP 接入与联调](https://github.com/growingio/gio-uniapp-autotracker/blob/develop/integrations/unimp/README.md)。
 
 ## 隐私与敏感数据
 

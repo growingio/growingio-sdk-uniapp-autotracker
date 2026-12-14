@@ -1,87 +1,153 @@
 <script setup>
-import { ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onMounted, ref } from 'vue'
+import { configureUniMPBridge, dispatchUniMPEvent } from '@/uni_modules/gio-unimp-bridge'
 
-const opening = ref(false)
-const collecting = ref(true)
-const identityWrite = ref(false)
-const message = ref('')
+const GUEST_APP_ID = '__UNI__834057E'
+const WGT_FILE = '/static/gio-unimp-guest.wgt'
 
-function host() {
-  const control = uni.requireNativePlugin('GrowingIOUniMPHostDemo')
-  if (!control) throw new Error('宿主原生模块未加载')
-  return control
+const ready = ref(false)
+const pending = ref(false)
+const identityWrite = ref(true)
+const message = ref('正在初始化宿主')
+let unimp
+
+function callUniMP(method, argument) {
+  return new Promise(resolve => unimp[method](argument, resolve))
 }
 
-onShow(() => {
+function initHost() {
+  if (ready.value || pending.value) return
+  pending.value = true
   try {
-    const policy = JSON.parse(host().getPolicy())
-    collecting.value = policy.collecting
-    identityWrite.value = policy.identityWrite
+    unimp = uni.requireNativePlugin('uniMP')
+    if (typeof unimp?.installUniMP !== 'function' || typeof unimp?.openUniMP !== 'function' ||
+        typeof unimp?.closeUniMP !== 'function') {
+      message.value = '宿主 UniMP 模块不可用'
+      return
+    }
+    configureUniMPBridge({ [GUEST_APP_ID]: identityWrite.value })
+    if (typeof unimp.onUniMPEventReceive === 'function') {
+      unimp.onUniMPEventReceive((res) => {
+        if (res) dispatchUniMPEvent(res.appid, res.event, res.data)
+      })
+    }
+    ready.value = true
+    message.value = 'gio-unimp-bridge 已就绪'
   } catch {
-    message.value = '读取宿主采集设置失败'
-  }
-})
-
-function perform(action, messageOnSuccess) {
-  try {
-    const result = action(host())
-    message.value = result === 'ok' ? messageOnSuccess : '宿主拒绝了操作'
-    return result === 'ok'
-  } catch {
-    message.value = '宿主操作失败'
-    return false
-  }
-}
-
-function openGuest(method) {
-  if (opening.value) return
-  opening.value = true
-  try {
-    host()[method](result => {
-      opening.value = false
-      message.value = result === 'ok' ? '已打开测试小程序' : '打开失败，请检查宿主状态和 WGT'
-    })
-  } catch {
-    opening.value = false
-    message.value = '宿主原生模块未加载'
+    message.value = '宿主初始化失败'
+  } finally {
+    pending.value = false
   }
 }
 
-function toggleCollecting() {
-  const enabled = !collecting.value
-  if (perform(control => control.setCollecting(enabled), enabled ? '宿主采集已恢复' : '宿主采集已暂停')) collecting.value = enabled
+async function runGuest(action) {
+  if (!ready.value || pending.value) return
+  pending.value = true
+  try {
+    await action()
+  } catch {
+    message.value = 'UniMP 调用失败'
+  } finally {
+    pending.value = false
+  }
+}
+
+function installGuest() {
+  runGuest(async () => {
+    const res = await callUniMP('installUniMP', { appid: GUEST_APP_ID, wgtFile: WGT_FILE })
+    message.value = res?.code === 0 ? '共享 .wgt 已安装' : '安装失败 ' + (res?.code ?? 'missing')
+  })
+}
+
+function openGuest(followUp) {
+  runGuest(async () => {
+    const res = await callUniMP('openUniMP', { appid: GUEST_APP_ID })
+    if (res?.code !== 0) {
+      message.value = '打开失败 ' + (res?.code ?? 'missing')
+      return
+    }
+    message.value = '已打开测试小程序'
+    if (followUp === 'hide') {
+      setTimeout(() => hideGuest(), 8000)
+    } else if (followUp === 'close') {
+      setTimeout(() => closeGuest(), 15000)
+    }
+  })
+}
+
+function hideGuest() {
+  runGuest(async () => {
+    if (typeof unimp.hideUniMP !== 'function') {
+      message.value = '当前 UniMP 模块未提供隐藏接口'
+      return
+    }
+    const res = await callUniMP('hideUniMP', GUEST_APP_ID)
+    message.value = res?.code === 0 ? '已隐藏小程序' : '隐藏失败 ' + (res?.code ?? 'missing')
+  })
+}
+
+function showGuest() {
+  runGuest(async () => {
+    if (typeof unimp.showUniMP !== 'function') {
+      message.value = '当前 UniMP 模块未提供恢复接口'
+      return
+    }
+    const res = await callUniMP('showUniMP', GUEST_APP_ID)
+    message.value = res?.code === 0 ? '已恢复小程序' : '恢复失败 ' + (res?.code ?? 'missing')
+  })
+}
+
+function closeGuest() {
+  runGuest(async () => {
+    const res = await callUniMP('closeUniMP', GUEST_APP_ID)
+    message.value = res?.code === 0 ? '已关闭小程序' : '关闭失败 ' + (res?.code ?? 'missing')
+  })
 }
 
 function toggleIdentityWrite() {
-  const enabled = !identityWrite.value
-  if (perform(control => control.setIdentityWrite(enabled), enabled ? '已允许客体写身份' : '已撤销客体身份写入')) identityWrite.value = enabled
+  identityWrite.value = !identityWrite.value
+  configureUniMPBridge({ [GUEST_APP_ID]: identityWrite.value })
+  message.value = identityWrite.value ? '已允许客体写入身份' : '已撤销客体身份写入'
 }
 
-function hideGuest() { perform(control => control.hide(), '已请求隐藏小程序') }
-function showGuest() { perform(control => control.show(), '已请求恢复小程序') }
-function closeGuest() { perform(control => control.close(), '已请求关闭小程序') }
-function recordHost() { perform(control => control.record(), '已提交宿主对照事件') }
+function clearPermissions() {
+  configureUniMPBridge(null)
+  message.value = '已清空客体白名单'
+}
+
+onMounted(() => {
+  initHost()
+})
 </script>
 
 <template>
   <view class="controls">
-    <button :disabled="opening" @tap="openGuest('open')">打开测试小程序</button>
-    <button :disabled="opening" @tap="openGuest('openThenHide')">打开并定时隐藏</button>
-    <button :disabled="opening" @tap="openGuest('openThenClose')">打开并定时关闭</button>
-    <button @tap="hideGuest">隐藏小程序</button>
-    <button @tap="showGuest">恢复小程序</button>
-    <button @tap="closeGuest">关闭小程序</button>
-    <button @tap="toggleIdentityWrite">{{ identityWrite ? '撤销客体身份写入' : '允许客体写入身份' }}</button>
-    <button @tap="toggleCollecting">{{ collecting ? '暂停宿主采集' : '恢复宿主采集' }}</button>
-    <button @tap="recordHost">提交宿主对照事件</button>
-    <text v-if="message" aria-live="polite">{{ message }}</text>
+    <text class="status" aria-live="polite">{{ message }}</text>
+    <text class="status">客体身份写入{{ identityWrite ? '允许' : '关闭' }}</text>
+    <button v-if="!ready" :disabled="pending" @tap="initHost">初始化宿主</button>
+    <button :disabled="!ready || pending" @tap="installGuest">安装共享 .wgt</button>
+    <button :disabled="!ready || pending" @tap="openGuest()">打开测试小程序</button>
+    <button :disabled="!ready || pending" @tap="openGuest('hide')">打开并定时隐藏</button>
+    <button :disabled="!ready || pending" @tap="openGuest('close')">打开并定时关闭</button>
+    <button :disabled="!ready || pending" @tap="hideGuest">隐藏小程序</button>
+    <button :disabled="!ready || pending" @tap="showGuest">恢复小程序</button>
+    <button :disabled="!ready || pending" @tap="closeGuest">关闭小程序</button>
+    <button :disabled="!ready" @tap="toggleIdentityWrite">
+      {{ identityWrite ? '撤销客体身份写入' : '允许客体写入身份' }}
+    </button>
+    <button :disabled="!ready" @tap="clearPermissions">清空白名单</button>
   </view>
 </template>
 
 <style scoped>
 .controls {
   padding: 20px;
+}
+
+.status {
+  display: block;
+  margin-bottom: 10px;
+  font-size: 14px;
 }
 
 button {

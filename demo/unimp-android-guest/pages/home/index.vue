@@ -73,8 +73,7 @@ function trackCollectionProbe() {
   <view class="guest-page">
     <text id="build-marker" class="guest-line">{{ buildMarker }}</text>
     <text v-if="guestStatus.version" class="guest-line">版本 {{ guestStatus.version }}</text>
-    <text id="guest-binding" class="guest-line">{{ guestStatus.binding }}</text>
-    <text id="guest-connection" class="guest-line">{{ guestStatus.connection }}</text>
+    <text id="guest-status" class="guest-line">{{ guestStatus.initialized ? 'SDK 已初始化' : 'SDK 初始化失败' }}</text>
     <text v-if="guestStatus.action" id="last-action" class="guest-line">{{ guestStatus.action }}</text>
 
     <text class="guest-heading">页面与身份</text>

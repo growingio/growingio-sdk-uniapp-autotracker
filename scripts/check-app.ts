@@ -34,9 +34,9 @@ await mkdir(reportDir, { recursive: true })
 const results: Array<{ channel: string; runtime: string; platform: string; transport?: string; compilerVersion: string }> = []
 const appBuilds = [
   { name: 'app', runtime: 'app', plugin: "{name:'gioNativeIdentifiers',options:{fields:['oaid','idfa']}}", marker: 'GrowingIOUniAppEnhance' },
-  { name: 'unimp', runtime: 'unimp', transport: 'native-module', plugin: "{name:'gioHybridAdapter',options:{transport:'native-module'}}", marker: 'GrowingIOUniMPBridge' },
+  { name: 'unimp', runtime: 'unimp', transport: 'auto', plugin: "{name:'gioHybridAdapter',options:{transport:'auto'}}", marker: '__gio_unimp_bridge__' },
   // 鸿蒙 UniMP 加载标准 App WGT，鸿蒙独立 App 的 HAP 资源仍由 app-harmony 编译。
-  { name: 'unimp-harmony-wgt', runtime: 'unimp', transport: 'uni-mp-event', plugin: "{name:'gioHybridAdapter',options:{transport:'uni-mp-event'}}", marker: 'growingio.unimp.invoke' },
+  { name: 'unimp-harmony-wgt', runtime: 'unimp', transport: 'native-event', plugin: "{name:'gioHybridAdapter',options:{transport:'native-event'}}", marker: '__gio_unimp_bridge__' },
 ] as const
 try {
   for (const channel of ['npm', 'uni_modules']) {

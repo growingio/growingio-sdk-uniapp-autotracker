@@ -1,0 +1,33 @@
+import HashMap from 'java.util.HashMap'
+import GrowingUniAppPlugin from 'com.growingio.android.uniapp.GrowingUniAppPlugin'
+import { ConfigureUniMPBridge, DispatchUniMPEvent, UniMPBridgePermissions } from '../interface.uts'
+
+export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions: UniMPBridgePermissions | null): void {
+  try {
+    if (permissions == null) {
+      GrowingUniAppPlugin.configure(null)
+      return
+    }
+    const nativePermissions = new HashMap<string, boolean>()
+    for (const key in permissions) {
+      const allowed = permissions[key]
+      if (typeof allowed == 'boolean') {
+        nativePermissions.put(key, allowed)
+      }
+    }
+    GrowingUniAppPlugin.configure(nativePermissions)
+  } catch (_err) {
+    // 透传层异常兜底，避免阻塞宿主线程
+  }
+}
+
+export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string, event: string, data: any): void {
+  try {
+    if (appId.length == 0 || event.length == 0 || data == null) {
+      return
+    }
+    GrowingUniAppPlugin.onUniMPEvent(appId, event, data)
+  } catch (_err) {
+    // 透传层异常兜底，避免阻塞宿主线程
+  }
+}

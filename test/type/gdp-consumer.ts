@@ -53,9 +53,12 @@ command('identify', 'assigned-device')
 command('identify', 123)
 const gioInfo: string | null = command('getGioInfo')
 void gioInfo
-command('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'native-module', onReady: state => { void state.identityBlocked }, onError: error => { void error.outcome } } }])
+command('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'auto', penetrateHybrid: true } }])
+command('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'host-event' } }])
+command('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'native-event', penetrateHybrid: false } }])
 command('registerPlugins', [{ name: 'gioNativeIdentifiers', options: { fields: ['oaid', 'androidId'] } }])
 command('init', 'account-id', 'data-source-id', { uniVue: app, runtime: 'unimp', appId: '__UNI__guest', idMapping: true })
+command('init', 'account-id', 'data-source-id', { uniVue: app, runtime: 'unimp', idMapping: false })
 command('init', 'account-id', 'data-source-id', { uniVue: app, appId: 'wx123', forceLogin: true,
   miniprogramStorage: { storagePrefix: 'g1', plugin: true } })
 command('init', 'account-id', 'data-source-id', { uniVue: app, appId: 'wx123', storageType: 'cookie',
@@ -64,8 +67,8 @@ command('init', 'account-id', 'data-source-id', { uniVue: app, appId: 'wx123', s
 command('identify', { id: 'device' })
 // @ts-expect-error getGioInfo 返回可空查询串，不能当作布尔命令。
 const infoAccepted: boolean = command('getGioInfo')
-// @ts-expect-error 不提供未知的原生传输实现。
-command('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'host-event' } }])
+// @ts-expect-error 不再支持旧版原生模块传输选项。
+command('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'native-module' } }])
 // @ts-expect-error 标识增强需要明确选择已支持字段。
 command('registerPlugins', [{ name: 'gioNativeIdentifiers', options: { fields: ['unknown'] } }])
 

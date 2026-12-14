@@ -1,17 +1,16 @@
-import { releaseWgtToRunPath } from '@dcloudio/uni-app-runtime'
+import { openUniMP, releaseWgtToRunPath, UniMP } from '@dcloudio/uni-app-runtime'
 import { collector } from './Collector'
-import { GrowingAnalytics, GrowingConfig } from '@growingio/analytics'
-import { GrowingIOUniMPHandle, openGrowingIOUniMP } from './bridge/GrowingIOUniMP'
+import { GrowingAnalytics, GrowingConfig, GrowingUniAppPlugin } from '@growingio/analytics'
 
 const guest: string = '__UNI__834057E'
 
 export class DemoHost {
   static foreground: boolean = false
-  private static handle?: GrowingIOUniMPHandle
+  private static mp?: UniMP
   private static staging: boolean = false
   private static revision: number = 0
 
-  static identityWrite: boolean = false
+  static identityWrite: boolean = true
   static collecting: boolean = true
 
   static configure(context: Context): void {
@@ -22,22 +21,29 @@ export class DemoHost {
     config.useProtobuf = false
     config.dataUploadInterval = 5
     GrowingAnalytics.start(context, config)
+    GrowingUniAppPlugin.configure(new Map<string, boolean>([[guest, DemoHost.identityWrite]]))
   }
 
-  static setIdentityWrite(enabled: boolean): void { DemoHost.identityWrite = enabled }
+  static setIdentityWrite(enabled: boolean): void {
+    DemoHost.identityWrite = enabled
+    GrowingUniAppPlugin.configure(new Map<string, boolean>([[guest, enabled]]))
+  }
+
   static setCollecting(enabled: boolean): void {
     DemoHost.collecting = enabled
     GrowingAnalytics.setDataCollectionEnabled(enabled)
   }
+
   static recordControl(): void {
     GrowingAnalytics.track('uni_mp_host_control', { fixture: 'harmony' })
   }
-  static close(): void { DemoHost.handle?.close() }
-  static hide(): void { DemoHost.handle?.hide() }
-  static show(): void { DemoHost.handle?.show() }
+
+  static close(): void { DemoHost.mp?.close() }
+  static hide(): void { DemoHost.mp?.hide() }
+  static show(): void { DemoHost.mp?.show() }
 
   static async open(resourceDir: string, followUp?: 'hide' | 'close'): Promise<void> {
-    if (DemoHost.staging || DemoHost.handle?.isRunning()) throw new Error('小程序正在运行')
+    if (DemoHost.staging || DemoHost.mp?.isRunning()) throw new Error('小程序正在运行')
     DemoHost.staging = true
     const revision = DemoHost.revision
     try {
@@ -50,16 +56,20 @@ export class DemoHost {
       if (revision !== DemoHost.revision || !DemoHost.foreground) throw new Error('宿主已离开前台')
       GrowingAnalytics.setLoginUserId('fixture-host', 'fixture-key')
       DemoHost.recordControl()
-      const handle = openGrowingIOUniMP(guest, () => DemoHost.identityWrite, () => DemoHost.foreground, () => {
-        DemoHost.handle = undefined
+      const mp: UniMP = openUniMP(guest) as UniMP
+      mp.on('uniMPEvent', (event: string, data: Object, _notify: (reply: string) => void) => {
+        GrowingUniAppPlugin.onUniMPEvent(mp.appId, event, data)
       })
-      DemoHost.handle = handle
+      mp.on('close', () => {
+        if (DemoHost.mp === mp) DemoHost.mp = undefined
+      })
+      DemoHost.mp = mp
       if (followUp !== undefined) {
         setTimeout(() => {
-          if (DemoHost.handle !== handle || !handle.isRunning()) return
+          if (DemoHost.mp !== mp || !mp.isRunning()) return
           try {
-            if (followUp === 'hide') handle.hide()
-            else handle.close()
+            if (followUp === 'hide') mp.hide()
+            else mp.close()
           } catch (_) {
             console.warn('[GIO-UNIMP-HOST] scheduled-window-operation-failed')
           }
@@ -73,6 +83,7 @@ export class DemoHost {
   static destroy(): void {
     DemoHost.revision++
     DemoHost.foreground = false
-    if (DemoHost.handle?.isRunning()) DemoHost.handle.close()
+    if (DemoHost.mp?.isRunning()) DemoHost.mp.close()
+    DemoHost.mp = undefined
   }
 }

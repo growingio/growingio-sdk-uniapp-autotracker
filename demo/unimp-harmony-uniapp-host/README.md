@@ -1,14 +1,22 @@
-# 传统 uni-app 鸿蒙宿主示例
+# uni-app 鸿蒙宿主示例
 
-宿主页面使用传统 uni-app Vue 3，DevEco 工程使用 DCloud `UniEntryAbility` 载入页面和本地控制模块。原生控制仅允许指定的宿主运行时调用。客体打开、权限、采集门禁和队列使用[鸿蒙原生宿主](../unimp-harmony-host/)的同一个实现。
+本示例展示集成原生 `@growingio/analytics` 的 uni-app HarmonyOS 宿主，通过 [`integrations/unimp/uts/uni_modules/gio-unimp-bridge/`](../../integrations/unimp/uts/uni_modules/gio-unimp-bridge/) UTS 插件将 UniMP 事件透传至原生 `GrowingUniAppPlugin`。完整跨端接入说明见 [`integrations/unimp/README.md`](../../integrations/unimp/README.md)。
 
-先准备[共用 WGT](../../integrations/unimp/README.md#构建共用联调-wgt)和对应的 GrowingIO HarmonyOS 源码，再从仓库根目录组装 DevEco 项目。
+## 接入要点
+
+1. 原生壳 [`EntryAbility.ets`](./EntryAbility.ets) 继承 `UniEntryAbility`，初始化原生 `@growingio/analytics`（零源码补丁），无需手写自定义桥接模块。
+2. 前端页面 [`uniapp/pages/index/index.vue`](./uniapp/pages/index/index.vue) 引入 `gio-unimp-bridge` UTS 插件，调用 `configureUniMPBridge` 配置白名单并在 `onUniMPEventReceive` 回调中调用 `dispatchUniMPEvent`。
+
+## 组装与编译
+
+先准备共用客体 `.wgt`（参见 [`demo/unimp-android-guest/README.md`](../unimp-android-guest/README.md)），再从仓库根目录执行组装脚本（可选传入 `--sdk` 指定本地预发 HarmonyOS SDK）：
 
 ```sh
 python3 demo/unimp-harmony-uniapp-host/stage.py \
-  --sdk "$GIO_HARMONY_SDK" --wgt "$GIO_GUEST_WGT" \
-  --compiler "$GIO_UNI_COMPILER_ROOT" --out "$GIO_HARMONY_PROJECT" \
+  --wgt "$GIO_GUEST_WGT" \
+  --compiler "$GIO_UNI_COMPILER_ROOT" \
+  --out "$GIO_HARMONY_PROJECT" \
   --collector "$GIO_COLLECTOR_URL"
 ```
 
-在 DevEco Studio 打开生成的工程，按[鸿蒙宿主说明](../../integrations/unimp/harmony/README.md)安装依赖、构建和配置真机测试签名。包名为 `com.growingio.unimp.harmonyuniapp`，主页面显示客体开启、隐藏、关闭、宿主采集和身份授权开关。真机操作和收包核验共用 [UniMP 联调步骤](../../integrations/unimp/README.md#设备收包核验)。
+在 DevEco Studio 打开生成的工程（包名 `com.growingio.unimp.harmonyuniapp`），执行 `ohpm install` 并配置真机测试签名后构建安装。真机操作与核验步骤见 [客体操作顺序](../unimp-android-guest/README.md#操作顺序)。

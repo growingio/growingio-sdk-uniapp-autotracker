@@ -8,16 +8,6 @@
   "uniStatistics": { "enable": false },
   "app-plus": {
     "modules": { "UniMP": { "description": "uni小程序" } },
-    "nativePlugins": {
-      "GrowingIOUniMPBridge": {
-        "__plugin_info__": {
-          "name": "GrowingIO UniMP Bridge",
-          "description": "UniMP iOS test host and guest bridge",
-          "platforms": "iOS",
-          "isCloud": false
-        }
-      }
-    },
     "distribute": { "ios": { "appid": "com.growingio.analytics" } }
   }
 }

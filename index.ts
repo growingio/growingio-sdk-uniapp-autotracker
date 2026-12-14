@@ -180,12 +180,12 @@ export const gdp = ((command: unknown, ...args: readonly unknown[]): boolean | s
     const { uniVue, sdkVersion: _ignoredVersion, ...init } = input
     if (input.runtime === 'unimp') {
       const value = { ...init, accountId: args[0], dataSourceId: args[1] }
+      const config = normalizeUniMPConfig(value)
       const builtinPlugins = pendingGdpPlugins.filter(isBuiltinPlugin)
       const hybrid = builtinPlugins.find(plugin => plugin.name === 'gioHybridAdapter')
-      if (normalizeUniMPConfig(value) === null || hybrid === undefined || builtinPlugins.some(plugin => plugin.name === 'gioNativeIdentifiers')) return false
+      if (config === null || hybrid === undefined || builtinPlugins.some(plugin => plugin.name === 'gioNativeIdentifiers')) return false
       const host = record(typeof uni === 'undefined' ? (globalThis as Readonly<Record<string, unknown>>).uni : uni) ?? {}
-      // 首次前台握手时检查宿主桥接，托管模式只使用宿主队列。
-      const tracker = createUniMPTracker(host as UniMPGuestHost, hybrid.options?.transport)
+      const tracker = createUniMPTracker(host as UniMPGuestHost, hybrid.options?.transport, config.debug)
       if (!tracker.registerPlugins(...builtinPlugins) || !tracker.init(value)) return false
       singleton = tracker; gdpTracker = tracker
       installUniAppLifecycle(uniVue, tracker, { host, unimp: true })
@@ -252,5 +252,5 @@ declare global {
 export default gdp
 
 export type { GioBuiltinPlugin } from './src/core/lifecycle.js'
-export type { HybridOptions, HybridReady, HybridError, HybridErrorCode } from './src/plugins/gioHybridAdapter/contract.js'
+export type { HybridOptions, UniMPInitOptions, UniMPMessage } from './src/plugins/gioHybridAdapter/contract.js'
 export type { NativeIdentifierField } from './src/plugins/gioNativeIdentifiers/index.js'

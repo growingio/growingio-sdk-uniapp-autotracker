@@ -8,16 +8,6 @@
   "uniStatistics": { "enable": false },
   "app-plus": {
     "modules": { "UniMP": { "description": "uni小程序" } },
-    "nativePlugins": {
-      "GrowingIOUniMPBridge": {
-        "__plugin_info__": {
-          "name": "GrowingIO UniMP Bridge",
-          "description": "UniMP Android test host and guest bridge",
-          "platforms": "Android",
-          "isCloud": false
-        }
-      }
-    },
     "distribute": { "android": { "packagename": "com.example.giounimpm0host" } }
   }
 }

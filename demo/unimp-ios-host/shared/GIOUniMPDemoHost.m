@@ -1,6 +1,6 @@
 #import "GIOUniMPDemoHost.h"
 #import "DCUniMP.h"
-#import "GIOUniMPHost.h"
+#import <GrowingAnalytics/GrowingUniAppPlugin.h>
 #import "GrowingTracker/GrowingTracker.h"
 #import "GrowingTrackerCore/Manager/GrowingSession.h"
 #import "GrowingTrackerCore/Thread/GrowingDispatchManager.h"
@@ -14,11 +14,10 @@ static NSString *const HostFixture = @"fixture-host";
 @property (nonatomic) BOOL ready;
 @property (nonatomic) BOOL collecting;
 @property (nonatomic) BOOL identityWrite;
-@property (nonatomic) BOOL closing;
+@property (nonatomic) BOOL opening;
 @property (nonatomic) BOOL closeRequested;
 @property (nonatomic) BOOL changingVisibility;
 @property (nonatomic) BOOL hidden;
-@property (nonatomic, copy) NSString *openingID;
 @property (nonatomic, strong) DCUniMPInstance *instance;
 @end
 
@@ -30,6 +29,7 @@ static NSString *const HostFixture = @"fixture-host";
     dispatch_once(&once, ^{
         host = [self new];
         host.collecting = YES;
+        host.identityWrite = YES;
     });
     return host;
 }
@@ -37,7 +37,7 @@ static NSString *const HostFixture = @"fixture-host";
 - (void)reply:(GIOUniMPDemoReply)reply code:(NSString *)code fields:(NSDictionary *)fields {
     NSMutableDictionary *result = [@{
         @"code": code, @"ready": @(self.ready), @"collect": @(self.collecting),
-        @"identityWrite": @(self.identityWrite), @"guestOpen": @(self.openingID != nil),
+        @"identityWrite": @(self.identityWrite), @"guestOpen": @(self.instance != nil),
         @"guestHidden": @(self.hidden)
     } mutableCopy];
     [result addEntriesFromDictionary:fields ?: @{}];
@@ -62,7 +62,7 @@ static NSString *const HostFixture = @"fixture-host";
         [GrowingTracker startWithConfiguration:configuration launchOptions:@{}];
         self.ready = [GrowingTracker isInitializedSuccessfully];
         if (self.ready) {
-            [GIOUniMPHost configureWithPermissions:@{GuestAppID: @(self.identityWrite)}];
+            [[GrowingUniAppPlugin sharedInstance] configureWithPermissions:@{@"__UNI__834057E": @(self.identityWrite)}];
             [DCUniMPSDKEngine setDelegate:self];
         }
     }
@@ -70,7 +70,7 @@ static NSString *const HostFixture = @"fixture-host";
 }
 
 - (void)install:(GIOUniMPDemoReply)reply {
-    if (self.openingID) {
+    if (self.opening || self.instance) {
         [self reply:reply code:@"open-busy" fields:nil];
         return;
     }
@@ -83,18 +83,16 @@ static NSString *const HostFixture = @"fixture-host";
     [self reply:reply code:(installed ? @"installed" : @"install-failed") fields:(version ? @{@"version": version} : nil)];
 }
 
-- (void)releaseOpening {
-    [GIOUniMPHost closeOpening:self.openingID];
-    self.openingID = nil;
+- (void)resetInstanceState {
+    self.opening = NO;
     self.instance = nil;
-    self.closing = NO;
     self.closeRequested = NO;
     self.changingVisibility = NO;
     self.hidden = NO;
 }
 
 - (void)openWithFollowUp:(NSString *)followUp reply:(GIOUniMPDemoReply)reply {
-    if (self.openingID) {
+    if (self.opening || self.instance) {
         [self reply:reply code:@"open-busy" fields:nil];
         return;
     }
@@ -102,42 +100,26 @@ static NSString *const HostFixture = @"fixture-host";
         [self reply:reply code:@"install-required" fields:nil];
         return;
     }
-    NSString *openingID = [GIOUniMPHost beginOpening:GuestAppID];
-    if (!openingID) {
-        [self reply:reply code:@"open-busy" fields:nil];
-        return;
-    }
-    self.openingID = openingID;
+    self.opening = YES;
     DCUniMPConfiguration *configuration = [DCUniMPConfiguration new];
     configuration.openMode = DCUniMPOpenModePresent;
     configuration.enableBackground = YES;
     configuration.enableGestureClose = NO;
-    configuration.extraData = @{@"growingioUniMP": @{@"openingId": openingID}};
     [DCUniMPSDKEngine openUniMP:GuestAppID configuration:configuration
                      completed:^(DCUniMPInstance *instance, NSError *error) {
-        if (![self.openingID isEqualToString:openingID]) {
-            [self reply:reply code:@"opening-ended" fields:nil];
-            return;
-        }
-        self.instance = instance;
-        UIViewController *controller = [[DCUniMPSDKEngine getActiveUniMPAppid] isEqualToString:GuestAppID]
-            ? [DCUniMPSDKEngine getUniMPViewController] : nil;
-        if (error || !instance || !controller ||
-            ![GIOUniMPHost attachOpening:openingID instance:instance controller:controller]) {
-            if (instance) {
-                [self close:^(NSDictionary *result) {}];
-            } else {
-                [self releaseOpening];
-            }
+        self.opening = NO;
+        if (error || !instance) {
+            [self resetInstanceState];
             [self reply:reply code:@"open-failed" fields:nil];
             return;
         }
+        self.instance = instance;
         [self reply:reply code:@"opened" fields:nil];
         if (followUp) {
             NSTimeInterval delay = [followUp isEqualToString:@"hide"] ? 8 : 15;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                if ([self.openingID isEqualToString:openingID]) {
+                if (self.instance == instance) {
                     [self control:followUp options:@{} reply:^(NSDictionary *result) {}];
                 }
             });
@@ -154,45 +136,49 @@ static NSString *const HostFixture = @"fixture-host";
         [self reply:reply code:@"close-pending" fields:nil];
         return;
     }
-    NSString *openingID = self.openingID;
-    self.closing = YES;
+    DCUniMPInstance *target = self.instance;
     self.closeRequested = YES;
-    [GIOUniMPHost closeOpening:openingID];
-    [self.instance closeWithCompletion:^(BOOL success, NSError *error) {
-        // Wait for the framework's app-close delegate before allowing a new open.
+    [target closeWithCompletion:^(BOOL success, NSError *error) {
         NSString *code = success ? @"close-requested" : @"close-failed";
-        if (![self.openingID isEqualToString:openingID]) {
+        if (self.instance != target) {
             code = @"closed";
         } else if (!success) {
-            self.closeRequested = NO; // Keep execution revoked while allowing the host to retry.
+            self.closeRequested = NO;
         }
         [self reply:reply code:code fields:nil];
     }];
 }
 
 - (void)setGuestHidden:(BOOL)hide reply:(GIOUniMPDemoReply)reply {
-    if (!self.instance || self.closing || self.changingVisibility || self.hidden == hide) {
+    if (!self.instance || self.closeRequested || self.changingVisibility || self.hidden == hide) {
         [self reply:reply code:@"visibility-unavailable" fields:nil];
         return;
     }
     self.changingVisibility = YES;
-    NSString *openingID = self.openingID;
+    DCUniMPInstance *target = self.instance;
     DCUniMPResultBlock completion = ^(BOOL success, NSError *error) {
-        if (![self.openingID isEqualToString:openingID] || self.closing) {
+        if (self.instance != target || self.closeRequested) {
             [self reply:reply code:@"opening-ended" fields:nil];
             return;
         }
         self.changingVisibility = NO;
         if (success) self.hidden = hide;
-        if (!self.hidden) [GIOUniMPHost setOpening:openingID visible:YES];
         [self reply:reply code:(success ? (hide ? @"hidden" : @"shown") : @"visibility-failed") fields:nil];
     };
     if (hide) {
-        [GIOUniMPHost setOpening:openingID visible:NO];
-        [self.instance hideWithCompletion:completion];
+        [target hideWithCompletion:completion];
     } else {
-        [self.instance showWithCompletion:completion];
+        [target showWithCompletion:completion];
     }
+}
+
+#pragma mark - DCUniMPSDKEngineDelegate
+
+- (void)onUniMPEventReceive:(NSString *)appid
+                      event:(NSString *)event
+                       data:(id)data
+                   callback:(DCUniMPKeepAliveCallback)callback {
+    [[GrowingUniAppPlugin sharedInstance] onUniMPEvent:appid event:event data:data];
 }
 
 - (void)hookCapsuleCloseButtonClicked:(NSString *)appid {
@@ -200,8 +186,8 @@ static NSString *const HostFixture = @"fixture-host";
 }
 
 - (void)uniMPOnClose:(NSString *)appid {
-    if ([appid isEqualToString:GuestAppID] && self.openingID) {
-        [self releaseOpening];
+    if ([appid isEqualToString:GuestAppID] && self.instance) {
+        [self resetInstanceState];
         NSLog(@"%@ closed", LogPrefix);
     }
 }
@@ -257,8 +243,8 @@ static NSString *const HostFixture = @"fixture-host";
         self.collecting = enabled.boolValue;
         [self reply:reply code:@"collect-changed" fields:nil];
     } else if ([operation isEqualToString:@"identity"] && enabled) {
-        [GIOUniMPHost setIdentityWrite:enabled.boolValue forAppId:GuestAppID];
         self.identityWrite = enabled.boolValue;
+        [[GrowingUniAppPlugin sharedInstance] configureWithPermissions:@{GuestAppID: @(self.identityWrite)}];
         [self reply:reply code:@"permission-changed" fields:nil];
     } else if ([operation isEqualToString:@"host-login"] && enabled) {
         if (enabled.boolValue) {

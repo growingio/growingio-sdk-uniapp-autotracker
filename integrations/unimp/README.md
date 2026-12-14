@@ -1,59 +1,181 @@
-# GrowingIO UniMP 接入与联调
+# GrowingIO UniMP 宿主打通接入指南
 
-传统 uni-app Vue 3 客体使用 `gioHybridAdapter` 的 v1 协议。五类客体事件进入宿主现有的 GrowingIO SDK 队列，身份与会话由宿主统一管理。关闭容器撤销原生连接，重新打开后建立新连接。宿主按 AppID 配置允许的客体和身份写入权限。
+本目录提供 UniMP（uni 小程序）与移动端宿主 GrowingIO 原生 SDK 打通的统一接入说明与 UTS 薄封装插件（`uni_modules/gio-unimp-bridge`）。
 
-| 平台 | 客体 transport | 宿主接入 |
-| --- | --- | --- |
-| Android | `native-module` | [原生 App 与传统 uni-app APK](./android/README.md) |
-| iOS | `native-module` | [原生 App 与传统 uni-app IPA](./ios/README.md) |
-| HarmonyOS | `uni-mp-event` | [原生 ArkUI 宿主](./harmony/README.md) · [传统 uni-app 鸿蒙宿主](../../demo/unimp-harmony-uniapp-host/README.md) |
+## 架构概览
 
-## 客体初始化
+新架构采用**无状态单向转发（Fire-and-Forget）**：**客体 1 处初始化 + 宿主 1 处回调透传至 `GrowingUniAppPlugin`**，覆盖原生 Android / iOS / HarmonyOS 宿主以及集成原生 GrowingIO SDK 的 uni-app 移动端宿主。
+
+```text
+UniMP 客体 (.wgt) — gio-uniapp-autotracker (runtime: 'unimp')
+  └─► 自动探测 uni.sendHostEvent / uni.sendNativeEvent
+        │ event = "__gio_unimp_bridge__"
+        │ data  = JSON({ messageType, data })
+        ▼
+移动端宿主（原生回调 / uni-app 宿主经 gio-unimp-bridge UTS 插件透传）
+        ▼
+三端原生 SDK 独立可选模块：GrowingUniAppPlugin
+  ├─ 过滤固定事件名 "__gio_unimp_bridge__"
+  ├─ 校验 appId 白名单与身份写入权限（allowIdentityWrite）
+  ├─ 使用可信 appId 强制覆写事件 domain，并标记场景为 UniApp
+  └─ 直接进入原生 SDK 标准采集队列与用户身份模块（原生兼容 JSON / Protobuf，无需任何源码补丁）
+```
+
+核心约束：
+- **默认拒绝**：宿主未调用 `configure` 或 `appId` 不在白名单内时，事件将被静默丢弃。
+- **身份权限隔离**：白名单中某 `appId` 对应值为 `false` 时，仅允许普通采集事件，拒绝 `setNativeUserId`、`setNativeUserIdAndUserKey`、`clearNativeUserId` 与 `LOGIN_USER_ATTRIBUTES`。
+- **零侵入与零依赖 Hybrid**：三端 `GrowingUniAppPlugin` 均作为独立可选插件维护在各端原生 SDK 中，不依赖各端 H5 Hybrid 模块；客体事件不携带 `pageShowTimestamp`，原生兼容 JSON 与 Protobuf 上报。
+- **单条消息上限**：客体侧限制单条透传消息不超过 `256 KB`（UTF-8 字节数），超限直接丢弃。
+
+---
+
+## 一、UniMP 客体接入（`App.vue` 零侵入）
+
+在 UniMP 客体工程的入口 `main.ts` 中完成一次注册与初始化即可，无需在 `App.vue` 编写任何桥接生命周期代码：
 
 ```ts
+// main.ts
+import { createSSRApp } from 'vue'
+import App from './App.vue'
 import gdp from 'gio-uniapp-sdk'
 
-const transport = 'uni-mp-event' // 鸿蒙使用此配置，Android 和 iOS 使用 'native-module'
-gdp('registerPlugins', [
-  { name: 'gioEventAutoTracking' },
-  { name: 'gioHybridAdapter', options: { transport, penetrateHybrid: true } },
-])
-gdp('init', accountId, dataSourceId, {
-  runtime: 'unimp', appId, uniVue: app, idMapping, dataCollect: false,
-})
+export function createApp() {
+  const app = createSSRApp(App)
+  gdp('registerPlugins', [
+    { name: 'gioEventAutoTracking' },
+    { name: 'gioHybridAdapter' }, // 可选：{ penetrateHybrid?: boolean, transport?: 'auto' | 'host-event' | 'native-event' }
+  ])
+  gdp('init', 'account-id', 'data-source-id', {
+    runtime: 'unimp',
+    appId: '__UNI__834057E',
+    uniVue: app,
+    idMapping: true,
+    dataCollect: true,
+  })
+  return { app }
+}
 ```
 
-项目、数据源、`appId` 和 `idMapping` 由实际接入配置提供。Android 与 iOS 从 DCloud 开启参数取得本次标识，调用 `GrowingIOUniMPBridge.bindOpening` 后开启客体采集。鸿蒙的来源识别在原生 `IUniMP` 消息监听中完成，客体前台即可发起握手。使用 `gdp('setOptions', { dataCollect: true })` 开启客体采集。共用客体根据应用基础信息的鸿蒙 `bundleName` 选择传输。[联调客体](../../demo/unimp-android-guest/) · [DCloud 应用基础信息](https://uniapp.dcloud.net.cn/api/system/getAppBaseInfo)
+- `transport` 默认 `'auto'`：自动探测并优先调用 `uni.sendHostEvent`，否则回退 `uni.sendNativeEvent`。
+- 若业务需要延后开启采集，可将初始 `dataCollect` 设为 `false`，待授权后再调用 `gdp('setOptions', { dataCollect: true })`。
 
-## 构建共用联调 WGT
+---
 
-在装有 HBuilderX 和 `zip` 的 macOS 上从仓库根目录执行以下命令。`GIO_UNI_COMPILER_ROOT` 指向 HBuilderX 的 `uniapp-cli-vite` 目录。iOS 和鸿蒙宿主共用 C01，Android 验收使用 [B01 构建](../../demo/unimp-android-guest/README.md#导出-wgt)。各端客体的 AppID 为 `__UNI__834057E`，联调使用项目 `gio-unimp-android`、数据源 `unimp-android` 和 `idMapping: true`，并开启自动交互验证宏。
+## 二、原生移动端宿主接入
 
-```sh
-node --import tsx scripts/build-sdk.ts
-node --import tsx scripts/build-unimp-guest.ts \
-  test-results/unimp-mobile/artifacts/gio-unimp-mobile-C01.wgt \
-  0.3.0 300 GIO-UNIMP-MOBILE-20261120-C01
+三端原生 SDK 均暴露统一语义的 `GrowingUniAppPlugin` 入口：`configure(permissions)` 配置白名单与身份写入权限（传 `null` / `nil` 清空白名单），`onUniMPEvent(appId, event, data)` 接收并转发 UniMP 通道事件。
+
+### 1. Android 原生宿主
+
+1. 引入独立可选模块 `:growingio-uniapp`（仅依赖 `:growingio-tracker-core`，无需引入 `:growingio-hybrid`）：
+   ```gradle
+   implementation "com.growingio.android:growingio-uniapp:<version>"
+   ```
+2. **预编译 AAR 宿主身份写入配置**：若宿主使用预编译 AAR（未通过注解处理器自动生成模块注册表）且需允许客体执行身份写入指令（`setNativeUserId`、`setNativeUserIdAndUserKey`、`clearNativeUserId` 等），请在原生 SDK 初始化配置中显式注册 `UniAppLibraryGioModule`：
+   ```java
+   import com.growingio.android.uniapp.UniAppLibraryGioModule;
+
+   configuration.addPreloadComponent(new UniAppLibraryGioModule());
+   ```
+3. 配置白名单并在 DCloud UniMP 事件回调中直接透传：
+   ```java
+   import com.growingio.android.uniapp.GrowingUniAppPlugin;
+   import io.dcloud.feature.sdk.DCUniMPSDK;
+   import java.util.Collections;
+
+   // key 为 UniMP appId，value 为是否允许该客体写入宿主登录身份
+   GrowingUniAppPlugin.configure(Collections.singletonMap("__UNI__834057E", true));
+
+   DCUniMPSDK.getInstance().setOnUniMPEventCallBack((appid, event, data, callback) ->
+       GrowingUniAppPlugin.onUniMPEvent(appid, event, data)
+   );
+   ```
+
+### 2. iOS 原生宿主
+
+1. 在 `Podfile` 中引入独立可选子模块 `GrowingAnalytics/UniApp`（仅依赖 `GrowingAnalytics/TrackerCore`，无需引入 `GrowingAnalytics/Hybrid`）：
+   ```ruby
+   pod 'GrowingAnalytics/UniApp'
+   ```
+2. 配置白名单并在 `DCUniMPSDKEngineDelegate` 中透传：
+   ```objc
+   #import <GrowingAnalytics/GrowingUniAppPlugin.h>
+
+   // key 为 UniMP appId，value 为是否允许该客体写入宿主登录身份（传 nil 清空白名单）
+   [[GrowingUniAppPlugin sharedInstance] configureWithPermissions:@{@"__UNI__834057E": @YES}];
+
+   // DCUniMPSDKEngineDelegate
+   - (void)onUniMPEventReceive:(NSString *)appid
+                         event:(NSString *)event
+                          data:(id)data
+                      callback:(DCUniMPKeepAliveCallback)callback {
+       [[GrowingUniAppPlugin sharedInstance] onUniMPEvent:appid event:event data:data];
+   }
+   ```
+   > 提示：若 iOS 宿主同时启用了原生无埋点（`GrowingAutotracker`），可在打开 UniMP 容器后按需对 `[DCUniMPSDKEngine getUniMPViewController].view` 设置 `growingViewIgnorePolicy = GrowingIgnoreAll`，避免宿主原生无埋点与客体事件重复采集。
+
+### 3. HarmonyOS 原生宿主
+
+1. 通过 OHPM 直接依赖官方 `@growingio/analytics`（无需任何源码修改或补丁）。
+2. 导入 `GrowingUniAppPlugin`，配置白名单并在 `mp.on('uniMPEvent', ...)` 回调中透传：
+   ```ts
+   import { GrowingUniAppPlugin } from '@growingio/analytics'
+
+   // key 为 UniMP appId，value 为是否允许该客体写入宿主登录身份（传 null 清空白名单）
+   GrowingUniAppPlugin.configure(new Map([['__UNI__834057E', true]]))
+
+   const mp = openUniMP('__UNI__834057E')
+   mp.on('uniMPEvent', (event: string, data: Object, _notify: (reply: string) => void) => {
+     GrowingUniAppPlugin.onUniMPEvent(mp.appId, event, data)
+   })
+   ```
+
+---
+
+## 三、uni-app 移动端宿主接入（`gio-unimp-bridge` UTS 插件）
+
+对于自身为 uni-app 工程、且原生层已集成 GrowingIO 原生 SDK 的移动端宿主，直接使用本目录下的 UTS 薄封装插件 [`uts/uni_modules/gio-unimp-bridge/`](./uts/uni_modules/gio-unimp-bridge/)。
+
+### 1. 插件目录结构
+
+```text
+integrations/unimp/uts/uni_modules/gio-unimp-bridge/
+├── package.json
+└── utssdk/
+    ├── interface.uts            # UniMPBridgePermissions / ConfigureUniMPBridge / DispatchUniMPEvent
+    ├── app-android/index.uts    # 转发至 com.growingio.android.uniapp.GrowingUniAppPlugin
+    ├── app-ios/index.uts        # 转发至 GrowingUniAppPlugin.sharedInstance()
+    └── app-harmony/index.uts    # 转发至 @growingio/analytics GrowingUniAppPlugin
 ```
 
-## 设备收包核验
+该插件仅为极薄透传层，**不重复实现**白名单校验、事件解析或身份权限判断，全部逻辑统一由三端原生 `GrowingUniAppPlugin` 执行；且不硬编码原生 SDK 版本号、不依赖各端 H5 Hybrid 模块。
 
-把测试宿主的 Collector 地址设置为电脑在测试局域网的地址。使用各平台说明组装、签名并安装测试 App。收数服务按事件序号记录结果，身份与固定输入值仅保留测试标签。
+### 2. 宿主工程集成步骤
 
-```sh
-python3 integrations/unimp/android/host-tools/collector.py \
-  --bind-address "$GIO_COLLECTOR_IP" \
-  --output "$GIO_COLLECTOR_LOG" --hold-file "$GIO_COLLECTOR_HOLD"
-```
+1. 将 [`uts/uni_modules/gio-unimp-bridge/`](./uts/uni_modules/gio-unimp-bridge/) 复制到 uni-app 宿主工程的 `uni_modules/gio-unimp-bridge/` 目录。
+2. 确保宿主原生工程已按上文「原生移动端宿主接入」分别集成对应平台的原生模块：
+   - Android：`:growingio-uniapp`（预编译 AAR 宿主按需在初始化配置中注册 `UniAppLibraryGioModule`）
+   - iOS：`GrowingAnalytics/UniApp`
+   - HarmonyOS：`@growingio/analytics`
+3. 在宿主 JS/TS 层配置白名单并转发 `onUniMPEventReceive` 回调：
+   ```ts
+   import { configureUniMPBridge, dispatchUniMPEvent } from '@/uni_modules/gio-unimp-bridge'
 
-1. 核对 WGT 的版本和构建标识。关闭客体身份写入后打开，确认首屏继承宿主身份且客体登录被拒。关闭后启用身份写入并重开。
-2. 使用新的收包记录，按[客体操作顺序](../../demo/unimp-android-guest/README.md#操作顺序)采集五类事件。核对 A、B、退出，以及页面关联时间、密码脱敏、显式敏感输入跳过。
-3. 分别暂停客体和宿主采集并验证恢复。隐藏、恢复、关闭后立即重开，核对同次开启与新次开启的区别，以及实际前后台的会话行为。
-4. 创建 `GIO_COLLECTOR_HOLD` 指定的文件令 Collector 返回 503，发送探针并重启宿主。删除该测试标记文件后，核对同一序号、时间和身份的事件补发。
+   // 1. 配置允许的 UniMP appId 及身份写入权限（传 null 可清空白名单）
+   configureUniMPBridge({
+     '__UNI__834057E': true,
+   })
 
-```sh
-python3 integrations/unimp/android/host-tools/verify-collector.py \
-  --platform iOS --host native --build C01 --collector-log "$GIO_COLLECTOR_LOG"
-```
+   // 2. 转发宿主收到的 UniMP 事件至三端原生 GrowingUniAppPlugin
+   const mp = uni.requireNativePlugin('uniMP')
+   mp.onUniMPEventReceive((res) => {
+     dispatchUniMPEvent(res.appid, res.event, res.data)
+   })
+   ```
 
-iOS 传统 uni-app 宿主用 `--host cloud`。鸿蒙用 `--platform HarmonyOS`，原生宿主对应 `--host native`，传统 uni-app 宿主对应 `--host uniapp`。同一日志有多轮时用 `--after-line`、`--through-line` 选取一轮。传入 `--expect-retry` 可在同一份完整验收日志中额外核对 503 补发。Collector 根据 B01 和 C01 的完整构建标识记录版本。自定义包名可通过收数服务和核验工具的 `--host-domain` 参数指定。
+### 3. UTS 插件 API 说明
+
+| 方法 | 签名 | 说明 |
+| --- | --- | --- |
+| `configureUniMPBridge` | `(permissions: Record<string, boolean> \| null) => void` | 配置允许接入的 UniMP `appId` 及其身份写入权限；传入 `null` 清空对应端的白名单。 |
+| `dispatchUniMPEvent` | `(appId: string, event: string, data: any) => void` | 透传 UniMP 事件至原生 `GrowingUniAppPlugin.onUniMPEvent`；当 `appId` 为空、`event` 为空或 `data` 为 `null`/`undefined` 时安全返回，不抛未捕获异常。 |

@@ -13,15 +13,14 @@ import com.growingio.android.sdk.CoreConfiguration;
 import com.growingio.android.sdk.Tracker;
 import com.growingio.android.sdk.TrackerContext;
 import com.growingio.android.sdk.track.providers.TrackerLifecycleProviderFactory;
+import com.growingio.android.uniapp.GrowingUniAppPlugin;
+import com.growingio.android.uniapp.UniAppLibraryGioModule;
 import com.growingio.android.urlconnection.UrlConnectionGioModule;
-import com.growingio.unimp.GrowingIoAnalytics;
-import com.growingio.unimp.UniMPForeground;
-import com.growingio.unimp.UniMPHost;
 
 import java.util.Collections;
 import java.util.List;
 
-/** Uses the same real Android Tracker for the host and the UniMP bridge. */
+/** Uses the host Android Tracker together with GrowingUniAppPlugin (:growingio-uniapp). */
 public final class DemoAnalytics {
     public static final String GUEST_APP_ID = "__UNI__834057E";
     public static final String WGT_FILE = "gio-unimp-android.wgt";
@@ -30,7 +29,7 @@ public final class DemoAnalytics {
     private static final String COLLECTOR = "http://127.0.0.1:18799";
     private static Tracker tracker;
     private static boolean collecting = true;
-    private static boolean identityWrite;
+    private static boolean identityWrite = true;
 
     private DemoAnalytics() {}
 
@@ -54,6 +53,7 @@ public final class DemoAnalytics {
         if (!isMainProcess(context)) return false;
         if (tracker != null) return true;
 
+        // Precompiled AAR hosts that need guest identity writes must register UniAppLibraryGioModule.
         CoreConfiguration config = new CoreConfiguration(ACCOUNT_ID, ACCOUNT_ID)
                 .setDataSourceId(DATA_SOURCE_ID)
                 .setDataCollectionServerHost(COLLECTOR)
@@ -64,13 +64,11 @@ public final class DemoAnalytics {
                 .addPreloadComponent(new DatabaseLibraryModule())
                 .addPreloadComponent(new JsonLibraryModule())
                 .addPreloadComponent(new UrlConnectionGioModule())
-                .addPreloadComponent(UniMPForeground.trackerModule());
-        // Use the Tracker wrapper's initialization order with the modules above.
+                .addPreloadComponent(new UniAppLibraryGioModule());
         TrackerLifecycleProviderFactory.create().createConfigurationProviderWithConfig(config, Collections.emptyMap());
         Tracker host = new Tracker(context instanceof Activity ? context : context.getApplicationContext());
         if (!TrackerContext.initializedSuccessfully()) return false;
-        UniMPHost.configure(new GrowingIoAnalytics(host),
-                Collections.singletonMap(GUEST_APP_ID, identityWrite));
+        GrowingUniAppPlugin.configure(Collections.singletonMap(GUEST_APP_ID, identityWrite));
         tracker = host;
         return true;
     }
@@ -93,8 +91,8 @@ public final class DemoAnalytics {
     }
 
     public static void setIdentityWrite(boolean enabled) {
-        UniMPHost.setIdentityWrite(GUEST_APP_ID, enabled);
         identityWrite = enabled;
+        GrowingUniAppPlugin.configure(Collections.singletonMap(GUEST_APP_ID, enabled));
     }
 
     public static void setHostIdentity(boolean enabled) {
