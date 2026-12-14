@@ -3,23 +3,31 @@ import { GrowingUniAppPlugin } from 'GrowingAnalytics'
 import { ConfigureUniMPBridge, DispatchUniMPEvent, UniMPBridgePermissions } from '../interface.uts'
 
 export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions: UniMPBridgePermissions | null): void {
-  if (permissions == null) {
-    GrowingUniAppPlugin.sharedInstance().configure(withPermissions = null)
-    return
-  }
-  const nativePermissions = new Map<string, NSNumber>()
-  for (const key in permissions) {
-    const allowed = permissions[key]
-    if (typeof allowed == 'boolean') {
-      nativePermissions.set(key, new NSNumber(value = allowed))
+  try {
+    if (permissions == null) {
+      GrowingUniAppPlugin.sharedInstance().configure(withPermissions = null)
+      return
     }
+    const nativePermissions = new Map<string, NSNumber>()
+    for (const key in permissions) {
+      const allowed = permissions[key]
+      if (typeof allowed == 'boolean') {
+        nativePermissions.set(key, new NSNumber(value = allowed))
+      }
+    }
+    GrowingUniAppPlugin.sharedInstance().configure(withPermissions = nativePermissions)
+  } catch (_err) {
+    // 透传层异常兜底，避免阻塞宿主线程
   }
-  GrowingUniAppPlugin.sharedInstance().configure(withPermissions = nativePermissions)
 }
 
 export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string, event: string, data: any): void {
-  if (appId.length == 0 || event.length == 0 || data == null) {
-    return
+  try {
+    if (appId.length == 0 || event.length == 0 || data == null) {
+      return
+    }
+    GrowingUniAppPlugin.sharedInstance().onUniMPEvent(appId, event = event, data = data)
+  } catch (_err) {
+    // 透传层异常兜底，避免阻塞宿主线程
   }
-  GrowingUniAppPlugin.sharedInstance().onUniMPEvent(appId, event = event, data = data)
 }
