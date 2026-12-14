@@ -69,7 +69,7 @@ export function createApp() {
 
 1. 引入独立可选模块 `:growingio-uniapp`（仅依赖 `:growingio-tracker-core`，无需引入 `:growingio-hybrid`）：
    ```gradle
-   implementation "com.growingio.android:growingio-uniapp:<version>"
+   implementation "com.growingio.android:uniapp:<version>"
    ```
 2. **预编译 AAR 宿主身份写入配置**：若宿主使用预编译 AAR（未通过注解处理器自动生成模块注册表）且需允许客体执行身份写入指令（`setNativeUserId`、`setNativeUserIdAndUserKey`、`clearNativeUserId` 等），请在原生 SDK 初始化配置中显式注册 `UniAppLibraryGioModule`：
    ```java
@@ -93,10 +93,12 @@ export function createApp() {
 
 ### 2. iOS 原生宿主
 
-1. 在 `Podfile` 中引入独立可选子模块 `GrowingAnalytics/UniApp`（仅依赖 `GrowingAnalytics/TrackerCore`，无需引入 `GrowingAnalytics/Hybrid`）：
-   ```ruby
-   pod 'GrowingAnalytics/UniApp'
-   ```
+1. 引入独立可选模块（仅依赖 `GrowingTrackerCore`，无需引入 Hybrid 模块）：
+   - **Swift Package Manager（推荐）**：在 Xcode Package Dependencies 中勾选 product `GrowingModule_UniApp`。
+   - **CocoaPods**：在 `Podfile` 中引入：
+     ```ruby
+     pod 'GrowingAnalytics/UniApp'
+     ```
 2. 配置白名单并在 `DCUniMPSDKEngineDelegate` 中透传：
    ```objc
    #import <GrowingAnalytics/GrowingUniAppPlugin.h>
@@ -154,8 +156,8 @@ integrations/unimp/uts/uni_modules/gio-unimp-bridge/
 
 1. 将 [`uts/uni_modules/gio-unimp-bridge/`](./uts/uni_modules/gio-unimp-bridge/) 复制到 uni-app 宿主工程的 `uni_modules/gio-unimp-bridge/` 目录。
 2. 确保宿主原生工程已按上文「原生移动端宿主接入」分别集成对应平台的原生模块：
-   - Android：`:growingio-uniapp`（预编译 AAR 宿主按需在初始化配置中注册 `UniAppLibraryGioModule`）
-   - iOS：`GrowingAnalytics/UniApp`
+   - Android：`com.growingio.android:uniapp`（预编译 AAR 宿主按需在初始化配置中注册 `UniAppLibraryGioModule`）
+   - iOS：SPM `GrowingModule_UniApp` 或 CocoaPods `GrowingAnalytics/UniApp`
    - HarmonyOS：`@growingio/analytics`
 3. 在宿主 JS/TS 层配置白名单并转发 `onUniMPEventReceive` 回调：
    ```ts

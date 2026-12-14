@@ -6,7 +6,7 @@
 
 - 依赖 GrowingIO Android SDK 独立可选子模块 `:growingio-uniapp`（仅依赖 `:growingio-tracker-core`，无需 `:growingio-hybrid`，无跨进程保活或私有反射）：
   ```gradle
-  implementation "com.growingio.android:growingio-uniapp:<version>"
+  implementation "com.growingio.android:uniapp:<version>"
   ```
 - **预编译 AAR 宿主注意事项**：若宿主采用预编译 AAR 且需要允许客体执行身份写入指令（`setNativeUserId`、`setNativeUserIdAndUserKey`、`clearNativeUserId` 等），请在 `CoreConfiguration` 初始化时显式注册 `UniAppLibraryGioModule`（参见 [`DemoAnalytics.java`](./java/com/growingio/unimp/demo/DemoAnalytics.java)）：
   ```java
