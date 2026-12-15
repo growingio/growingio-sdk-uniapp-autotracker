@@ -52,6 +52,12 @@ const DISALLOWED_INIT_KEYS = [
   'keepAlive',
   'uploadInterval',
   'forceLogin',
+  'miniprogramStorage',
+  'storageType',
+  'cookieDomain',
+  'webStorageSubInstance',
+  'hashtag',
+  'embeddedAdapter',
 ] as const
 
 export function record(value: unknown): Record<string, unknown> | null {

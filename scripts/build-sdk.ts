@@ -89,9 +89,9 @@ await writeFile(join(modulesDir, 'package.json'), `${JSON.stringify({
       permissions: '网络访问、本地存储',
     },
   },
-  // 八端小程序代码交付默认开放；App/Web 的原发布范围保持。设备与真实收数验收单独记录。
+  // 八端小程序、鸿蒙 App 与 UniMP（Android/iOS/HarmonyOS Vue 3 客体）开放交付；.nvue 与 Web 保持不声明。
   uni_modules: { dependencies: [], encrypt: [], platforms: { client: { 'uni-app': {
-    vue: { vue2: 'x', vue3: '√' }, app: { vue: 'x', nvue: 'x', android: 'x', ios: 'x', harmony: '√' },
+    vue: { vue2: 'x', vue3: '√' }, app: { vue: '√', nvue: 'x', android: '√', ios: '√', harmony: '√' },
     web: { chrome: 'x', safari: 'x' }, mp: Object.fromEntries(MINI_PROGRAM_TARGETS.map(target => [target.slice(3), '√'])),
   } } } },
 }, null, 2)}\n`)

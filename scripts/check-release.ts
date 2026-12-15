@@ -34,7 +34,7 @@ for (const [directory, expected, channel] of [[npmDir, state.npm, 'npm'], [modul
     assert.ok(pkg.dcloudext?.declaration?.data && pkg.dcloudext?.declaration?.permissions, '插件市场要求声明采集数据与权限')
     const platforms = pkg.uni_modules?.platforms?.client?.['uni-app']
     assert.deepEqual(platforms?.mp, Object.fromEntries(MINI_PROGRAM_TARGETS.map(target => [target.slice(3), '√'])), '八端小程序平台声明缺失或不一致')
-    assert.deepEqual(platforms?.app, { vue: 'x', nvue: 'x', android: 'x', ios: 'x', harmony: '√' })
+    assert.deepEqual(platforms?.app, { vue: '√', nvue: 'x', android: '√', ios: '√', harmony: '√' })
     assert.deepEqual(platforms?.web, { chrome: 'x', safari: 'x' })
   }
   for (const entry of ['.', './vite', './autotrack']) {
@@ -48,4 +48,28 @@ assert.deepEqual(Object.keys(state.npm), Object.keys(state.uni))
 for (const file of Object.keys(state.npm)) {
   if (file !== 'vite.js' && file !== 'package.json') assert.equal(state.npm[file], state.uni[file], `两种渠道代码不一致:${file}`)
 }
+
+// 校验 UniMP 宿主 UTS 薄封装插件目录完整性和原生依赖配置。
+const utsBridgeDir = join(root, 'integrations/unimp/uts/uni_modules/gio-unimp-bridge')
+const utsEntries = await files(utsBridgeDir)
+for (const required of [
+  'package.json',
+  'utssdk/interface.uts',
+  'utssdk/app-android/config.json',
+  'utssdk/app-android/index.uts',
+  'utssdk/app-ios/config.json',
+  'utssdk/app-ios/index.uts',
+  'utssdk/app-harmony/config.json',
+  'utssdk/app-harmony/index.uts',
+]) assert.ok(utsEntries.includes(required), `UTS 桥接插件缺失文件:${required}`)
+const utsPkg = JSON.parse(await readFile(join(utsBridgeDir, 'package.json'), 'utf8'))
+assert.equal(utsPkg.id, 'gio-unimp-bridge')
+assert.equal(utsPkg.dcloudext?.type, 'uts')
+const androidUtsConfig = JSON.parse(await readFile(join(utsBridgeDir, 'utssdk/app-android/config.json'), 'utf8'))
+assert.ok(Array.isArray(androidUtsConfig.dependencies) && androidUtsConfig.dependencies.some((dep: string) => dep.startsWith('com.growingio.android:uniapp:')), 'Android UTS 依赖缺失')
+const iosUtsConfig = JSON.parse(await readFile(join(utsBridgeDir, 'utssdk/app-ios/config.json'), 'utf8'))
+assert.ok(Array.isArray(iosUtsConfig['dependencies-pods']) && iosUtsConfig['dependencies-pods'].some((pod: { name?: string }) => pod?.name === 'GrowingAnalytics/UniApp'), 'iOS UTS 依赖缺失')
+const harmonyUtsConfig = JSON.parse(await readFile(join(utsBridgeDir, 'utssdk/app-harmony/config.json'), 'utf8'))
+assert.ok(typeof harmonyUtsConfig.dependencies?.['@growingio/analytics'] === 'string', 'HarmonyOS UTS 依赖缺失')
+
 console.log(`release_checked:${metadata.version}`)

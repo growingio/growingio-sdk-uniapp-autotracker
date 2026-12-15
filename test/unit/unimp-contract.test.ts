@@ -44,7 +44,7 @@ describe('UniMP bridge contract', () => {
       { ...unimpConfig, appId: '\ud800' },
       { ...unimpConfig, appId: 'a'.repeat(257) },
       { ...unimpConfig, accountId: 'a'.repeat(300000) },
-      ...['serverUrl', 'sessionExpires', 'appChannel', 'appVersion', 'keepAlive', 'uploadInterval', 'forceLogin']
+      ...['serverUrl', 'sessionExpires', 'appChannel', 'appVersion', 'keepAlive', 'uploadInterval', 'forceLogin', 'miniprogramStorage', 'storageType', 'cookieDomain', 'webStorageSubInstance', 'hashtag', 'embeddedAdapter']
         .map(key => ({ ...unimpConfig, [key]: null })),
     ]) {
       expect(normalizeUniMPConfig(input)).toBeNull()

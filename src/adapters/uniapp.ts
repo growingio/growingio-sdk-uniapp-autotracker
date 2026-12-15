@@ -39,8 +39,8 @@ function routeOf(instance: VueInstance, miniprogram = false): string | null {
 }
 
 /** 根据页面类型和有效路由区分页面实例与 App 实例。 */
-function isPage(instance: VueInstance, miniprogram = false): boolean {
-  return (instance.$mpType ?? (miniprogram ? record(instance.$options)?.mpType : undefined)) === 'page' && routeOf(instance, miniprogram) !== null
+function isPage(instance: VueInstance, allowOptionsMpType = false, miniprogram = false): boolean {
+  return (instance.$mpType ?? (allowOptionsMpType ? record(instance.$options)?.mpType : undefined)) === 'page' && routeOf(instance, miniprogram) !== null
 }
 
 /** 保留宿主 this 与参数，并隔离 SDK 异常，避免打断业务生命周期。 */
@@ -127,7 +127,7 @@ export function installUniAppLifecycle(app: UniAppVueApp, target: LifecycleTarge
 
   /** 按页面实例缓存桥接器，为同路由的不同实例分配独立标识。 */
   const pageBridge = (instance: VueInstance): PageBridge | null => {
-    if (!isPage(instance, miniprogram !== undefined)) return null
+    if (!isPage(instance, miniprogram !== undefined || unimp, miniprogram !== undefined)) return null
     const existing = pages.get(instance)
     if (existing !== undefined) return existing
     const route = routeOf(instance, miniprogram !== undefined)

@@ -41,7 +41,7 @@ export async function sourceHash(baseDirectory = root): Promise<string> {
     'demo/main.ts', 'demo/sdk-state.ts', 'demo/miniprogram-config.ts', 'demo/manifest.example.json', 'demo/vite.config.ts']
   // 测试与门禁配置也属于本次构建依据，改动后不能沿用旧交付包的检查结果。
   // 注意：doc 不参与构建指纹，因为 doc 已不进入交付包，其变化不影响产物。
-  for (const directory of ['src', 'scripts', 'test', '.github/workflows']) inputs.push(...(await files(join(baseDirectory, directory))).map((file) => `${directory}/${file}`))
+  for (const directory of ['src', 'scripts', 'test', 'integrations/unimp/uts', '.github/workflows']) inputs.push(...(await files(join(baseDirectory, directory))).map((file) => `${directory}/${file}`))
   const hash = createHash('sha256')
   for (const file of inputs.sort()) hash.update(file).update('\0').update(await readFile(join(baseDirectory, file))).update('\0')
   return hash.digest('hex')

@@ -39,6 +39,7 @@ export class UniMPRuntime {
   private entryReferral: string | null = null
   private readonly dispatcher = new AutoTrackDispatcher()
   private ignoredKeyWarned = false
+  private replayedPageKey: string | null = null
 
   public constructor(private readonly deps: UniMPDependencies) {}
 
@@ -136,6 +137,7 @@ export class UniMPRuntime {
     if (this.config === null || typeof value !== 'boolean') return false
     const wasCollecting = this.config.dataCollect
     this.config = { ...this.config, dataCollect: value }
+    this.replayedPageKey = null
     if (!wasCollecting && value && this.foreground && this.unavailableCurrent === null) {
       const current = this.pages.current()
       if (current !== null) {
@@ -161,8 +163,20 @@ export class UniMPRuntime {
 
   public onAppShow(_entry: AppEntrySnapshot): boolean {
     if (this.config === null) return false
+    const wasForeground = this.foreground
     this.foreground = true
     this.launching = false
+    if (!wasForeground && this.config.dataCollect && this.unavailableCurrent === null) {
+      const current = this.pages.current()
+      if (current !== null) {
+        const timestamp = this.now()
+        if (timestamp !== null) {
+          const refreshed = this.pages.refreshCurrentShownAt(timestamp) ?? current
+          this.dispatcher.reset()
+          if (this.emitPage(refreshed, timestamp)) this.replayedPageKey = refreshed.pageKey
+        }
+      }
+    }
     return true
   }
 
@@ -170,6 +184,7 @@ export class UniMPRuntime {
     if (this.config === null) return false
     this.foreground = false
     this.launching = false
+    this.replayedPageKey = null
     this.dispatcher.reset()
     return true
   }
@@ -188,19 +203,24 @@ export class UniMPRuntime {
     if (title !== null && wireBytes(JSON.stringify(title)) > PAGE_TITLE_MAX_BYTES) title = null
     const timestamp = this.now()
     if (timestamp === null) return this.markUnavailable(instanceId)
+    const previousCurrent = this.pages.current()
+    const dedupeReplay = this.replayedPageKey !== null && previousCurrent?.pageKey === this.replayedPageKey
     const page = this.pages.onShow(instanceId, timestamp, title, this.entryReferral)
     if (page === null) return this.markUnavailable(instanceId)
     const bounded = this.boundPageMetadata(instanceId, page)
     if (bounded === null) return this.markUnavailable(instanceId)
     this.unavailableCurrent = null
+    this.replayedPageKey = null
     this.dispatcher.reset()
-    if (this.canCollect()) this.emitPage(bounded, timestamp)
+    if (this.canCollect() && !(dedupeReplay && bounded.pageKey === previousCurrent?.pageKey)) this.emitPage(bounded, timestamp)
     return true
   }
 
   public onPageHide(instanceId: string): boolean {
     if (this.config === null) return false
+    const hiding = this.pages.snapshot(instanceId)
     this.pages.onHide(instanceId)
+    if (hiding !== null && this.replayedPageKey === hiding.pageKey) this.replayedPageKey = null
     if (this.unavailableCurrent === instanceId) this.unavailableCurrent = null
     this.dispatcher.reset()
     return true
@@ -236,6 +256,7 @@ export class UniMPRuntime {
 
   private markUnavailable(instanceId: string): false {
     this.unavailableCurrent = typeof instanceId === 'string' && instanceId.length <= 512 ? instanceId : ''
+    this.replayedPageKey = null
     this.dispatcher.reset()
     return false
   }

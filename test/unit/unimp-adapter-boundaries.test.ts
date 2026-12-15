@@ -166,4 +166,17 @@ describe('uniMP lifecycle adapter metadata boundaries', () => {
     hooks.onShow.call(page)
     expect(target.onPageShow).toHaveBeenCalledWith('pages/home-1', args.title)
   })
+
+  it('recognizes $options.mpType for pages in unimp mode symmetrically with apps', () => {
+    const f = fixture()
+    const appWithOptions = { $options: { mpType: 'app' } }
+    const pageWithOptions = { $options: { mpType: 'page' }, $page: { route: 'pages/options' } }
+    f.hooks.onLaunch.call(appWithOptions, {})
+    f.hooks.onShow.call(appWithOptions, {})
+    f.hooks.onLoad.call(pageWithOptions, { k: '1' })
+    f.hooks.onShow.call(pageWithOptions)
+    expect(f.bridge.events).toEqual([
+      { eventType: 'PAGE', timestamp: 100, path: 'pages/options', query: 'k=1', protocolType: 'unimp' },
+    ])
+  })
 })

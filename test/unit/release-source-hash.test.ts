@@ -10,7 +10,7 @@ afterEach(async () => { await Promise.all(temporary.splice(0).map(path => rm(pat
 async function fixture(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), 'gio-release-hash-'))
   temporary.push(directory)
-  for (const path of ['src', 'doc', 'scripts', 'test', '.github/workflows', 'demo']) await mkdir(join(directory, path), { recursive: true })
+  for (const path of ['src', 'doc', 'scripts', 'test', 'integrations/unimp/uts', '.github/workflows', 'demo']) await mkdir(join(directory, path), { recursive: true })
   for (const file of ['index.ts', 'autotrack.ts', 'vite.ts', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'tsconfig.build.json', 'tsconfig.dev.json', 'vitest.config.ts', 'README.md', 'LICENSE',
     'demo/main.ts', 'demo/sdk-state.ts', 'demo/miniprogram-config.ts', 'demo/manifest.example.json', 'demo/vite.config.ts']) await writeFile(join(directory, file), 'fixture')
   return directory

@@ -294,4 +294,37 @@ describe('UniMP stateless runtime', () => {
     expect(valid.runtime.onPageShow('home', 'Home')).toBe(true)
     expect(valid.runtime.track('good_time')).toBe(true)
   })
+
+  it('replays PAGE when Page.onShow fires before App.onShow or when App.onShow resumes without Page.onShow, and deduplicates immediate Page.onShow', () => {
+    // 1) Inverted cold start: Page.onShow -> App.onShow
+    const inverted = hybridFixture()
+    inverted.runtime.onAppLaunch({ path: 'pages/home', query: '', referralPage: 'host-app' })
+    inverted.page('home', 'pages/home', 'from=cold', 'Home')
+    expect(inverted.bridge.events).toHaveLength(0)
+
+    inverted.setWall(200)
+    expect(inverted.runtime.onAppShow({ path: 'pages/home', query: '' })).toBe(true)
+    expect(inverted.bridge.events).toEqual([
+      { eventType: 'PAGE', timestamp: 200, path: 'pages/home', query: 'from=cold', title: 'Home', referralPage: 'host-app', protocolType: 'unimp' },
+    ])
+
+    // Immediate Page.onShow for the same page does not emit a duplicate PAGE
+    inverted.setWall(210)
+    expect(inverted.runtime.onPageShow('home', 'Home')).toBe(true)
+    expect(inverted.bridge.events).toHaveLength(1)
+
+    // 2) Background -> Foreground resume without Page.onHide/Page.onShow
+    inverted.runtime.onAppHide()
+    inverted.setWall(400)
+    expect(inverted.runtime.onAppShow({ path: 'pages/home', query: '' })).toBe(true)
+    expect(inverted.bridge.events).toHaveLength(2)
+    expect(inverted.bridge.events[1]).toMatchObject({ eventType: 'PAGE', timestamp: 400, path: 'pages/home' })
+
+    // Subsequent normal page hide -> show still emits PAGE
+    inverted.runtime.onPageHide('home')
+    inverted.setWall(500)
+    expect(inverted.runtime.onPageShow('home', 'Home')).toBe(true)
+    expect(inverted.bridge.events).toHaveLength(3)
+    expect(inverted.bridge.events[2]).toMatchObject({ eventType: 'PAGE', timestamp: 500, path: 'pages/home' })
+  })
 })
