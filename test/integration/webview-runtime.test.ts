@@ -249,4 +249,36 @@ describe('H5 WebView runtime', () => {
     }
     if (strict) expect(sharedSnapshot(page.values)).toEqual(before)
   })
+
+  it.each([
+    { loggedIn: true, expectedUserId: 'mini-only-user' },
+    { loggedIn: false, expectedUserId: undefined },
+  ])('does not leak local H5 userKey in strict mode when host has idMapping disabled (loggedIn=$loggedIn)', async ({ loggedIn, expectedUserId }) => {
+    const ordinary = webPage('/ordinary')
+    const own = await boot(ordinary, { idMapping: true })
+    expect(own.setUserId('web-old-user', 'web-old-key')).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+
+    const mini = miniHost('mp-weixin')
+    expect(mini.init({ idMapping: false, uploadInterval: 0 })).toBe(true)
+    expect(await mini.tracker.whenReady()).toBe(true)
+    mini.show()
+    if (loggedIn) expect(mini.tracker.setUserId('mini-only-user')).toBe(true)
+
+    const hostQuery = mini.tracker.getGioInfo()!
+    expect(hostQuery).toContain('giocs1=')
+    expect(hostQuery).not.toContain('giouserkey=')
+
+    const page = webPage(`/embedded#/offers?product=1&${hostQuery}`, ordinary.values, 'Mozilla/5.0 MicroMessenger miniProgram')
+    const tracker = await boot(page, { appId: mini.appId, idMapping: true, embeddedAdapter: { strict: true } })
+    expect(tracker.track('strict_without_host_key')).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(page.sent.map(event => event.eventType)).toEqual(['PAGE', 'CUSTOM'])
+    for (const event of page.sent) {
+      expect(event).toMatchObject({ platform: 'MinP', domain: mini.appId, dataSourceId: 'source', query: 'product=1' })
+      expect(event.userId).toBe(expectedUserId)
+      expect(event.userKey).toBeUndefined()
+    }
+  })
 })

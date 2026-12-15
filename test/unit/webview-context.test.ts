@@ -71,13 +71,19 @@ describe('H5 WebView context', () => {
     expect(readWebEmbeddedContext(page.browser, { ...config, hashtag: true }, () => time)?.sessionId).toBe('mini-S1')
   })
 
-  it('uses the configured hash route and leaves its business parameters and search intact', () => {
-    const page = web(`/embedded?search=keep#/route?item=one&${hostQuery}&item=two`)
-    expect(readWebEmbeddedContext(page.browser, config, () => time)).toBeNull()
-    const context = readWebEmbeddedContext(page.browser, { ...config, hashtag: true }, () => time)
-    expect(context?.sessionId).toBe('mini-S1')
-    expect(page.location.search).toBe('?search=keep')
-    expect(page.location.hash).toBe('#/route?item=one&item=two')
+  it('reads #/ hash routes even when hashtag is false, and requires hashtag true for non-slash hash fragments', () => {
+    const hashRoute = web(`/embedded?search=keep#/route?item=one&${hostQuery}&item=two`)
+    const autoContext = readWebEmbeddedContext(hashRoute.browser, config, () => time)
+    expect(autoContext?.sessionId).toBe('mini-S1')
+    expect(hashRoute.location.search).toBe('?search=keep')
+    expect(hashRoute.location.hash).toBe('#/route?item=one&item=two')
+
+    const plainHash = web(`/embedded?search=keep#section?item=one&${hostQuery}&item=two`)
+    expect(readWebEmbeddedContext(plainHash.browser, config, () => time)).toBeNull()
+    const configured = readWebEmbeddedContext(plainHash.browser, { ...config, hashtag: true }, () => time)
+    expect(configured?.sessionId).toBe('mini-S1')
+    expect(plainHash.location.search).toBe('?search=keep')
+    expect(plainHash.location.hash).toBe('#section?item=one&item=two')
   })
 
   it('honors rewriteQuery false and preserves identity strings that spell boolean values', () => {
@@ -116,7 +122,7 @@ describe('H5 WebView context', () => {
     expect(oldWeb.commonContext.minpExtraParams).toMatchObject({ deviceId: 'mini-device', sessionId: 'mini-S1', userId: 'mini-user', userKey: 'mini-key' })
   })
 
-  it('requires a mini-program WebView signal in strict mode and distinguishes explicit logout from missing fields', () => {
+  it('requires a mini-program WebView signal in strict mode and scopes userKey to host login when giocs1 is present', () => {
     const strict = { ...config, embeddedAdapter: { strict: true } }
     const path = `/embedded?${routing}&giou=&giocs1=`
     const ordinaryPage = web(path)
@@ -124,7 +130,13 @@ describe('H5 WebView context', () => {
     expect(ordinaryPage.storage.size).toBe(0)
     const miniPage = web(path, new Map(), 'Mozilla/5.0 MicroMessenger miniProgram')
     expect(readWebEmbeddedContext(miniPage.browser, strict, () => time)).toMatchObject({ strict: true, deviceId: undefined,
-      sessionId: undefined, userId: null, userKey: undefined })
+      sessionId: undefined, userId: null, userKey: null })
+    const loggedInWithoutKey = web(`/embedded?${routing}&giocs1=mini-user`, new Map(), 'Mozilla/5.0 MicroMessenger miniProgram')
+    expect(readWebEmbeddedContext(loggedInWithoutKey.browser, strict, () => time)).toMatchObject({ strict: true,
+      userId: 'mini-user', userKey: null })
+    const omittedLogin = web(`/embedded?${routing}`, new Map(), 'Mozilla/5.0 MicroMessenger miniProgram')
+    expect(readWebEmbeddedContext(omittedLogin.browser, strict, () => time)).toMatchObject({ strict: true,
+      userId: undefined, userKey: undefined })
     expect(readWebEmbeddedContext(web(`/embedded?${routing}`).browser, config, () => time)).toMatchObject({ userId: null, userKey: null })
   })
 

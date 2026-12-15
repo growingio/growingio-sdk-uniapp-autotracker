@@ -151,7 +151,7 @@ export function readWebEmbeddedContext(browser: Window, config: WebEmbeddedConfi
 
   const { pathname, search, hash } = browser.location
   const searchSnapshot = parseUrlSnapshot(search.slice(1))
-  const hashQueryStart = config.hashtag ? hash.indexOf('?') : -1
+  const hashQueryStart = config.hashtag || hash.startsWith('#/') ? hash.indexOf('?') : -1
   const fresh = searchSnapshot ?? (hashQueryStart >= 0 ? parseUrlSnapshot(hash.slice(hashQueryStart + 1)) : null)
   const storage = createWebLocalStorage(browser, now)
   const cached = fresh === null ? storage.read(QUERY_KEY) : null
@@ -214,9 +214,13 @@ export function readWebEmbeddedContext(browser: Window, config: WebEmbeddedConfi
     if (!ignoreFields.includes(dimension) && (typeof value === 'string' || typeof value === 'number')) dimensions[dimension] = value
   }
 
+  const hasHostLogin = typeof fields.giocs1 === 'string'
+  const userId = loginValue(fields.giocs1, strict)
+  const userKey = userId === null ? null : loginValue(fields.giouserkey, strict && !hasHostLogin)
+
   return {
     strict, dataSourceId: fields.giodatasourceid, deviceId, sessionId, collecting, routingOnly, dimensions, ownsSession,
-    userId: loginValue(fields.giocs1, strict), userKey: loginValue(fields.giouserkey, strict),
+    userId, userKey,
     get newDevice() {
       if (firstVisit?.newDevice !== true) return firstVisit?.newDevice
       if (!ownsSession()) return false
