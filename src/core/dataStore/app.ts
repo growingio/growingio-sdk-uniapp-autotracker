@@ -94,7 +94,7 @@ export class AppLifecycle {
   /** 仅在 dataCollect 从 false 切换为 true 后调用。 */
   public onCollectionResumed(): AppShowResult {
     const session = this.dependencies.sessions.onCollectionResumed()
-    if (this.dependencies.miniprogram !== undefined) this.dependencies.sessions.touch(this.dependencies.clock.now())
+    if (this.dependencies.miniprogram !== undefined || this.dependencies.web === true) this.dependencies.sessions.touch(this.dependencies.clock.now())
     this.persistSession(session.snapshot)
     const visitQueued = !this.dependencies.embedded && this.dependencies.canCollect()
       ? this.dependencies.composer.compose({ eventType: 'VISIT', fields: this.currentEntry ?? {} }).ok
@@ -104,7 +104,7 @@ export class AppLifecycle {
 
   /** 身份路由已替换会话，此处仅在允许采集时补充对应 VISIT。 */
   public onUserChanged(observedAt?: number): boolean {
-    if (this.dependencies.miniprogram !== undefined) this.dependencies.sessions.touch(observedAt ?? this.dependencies.clock.now())
+    if (this.dependencies.miniprogram !== undefined || this.dependencies.web === true) this.dependencies.sessions.touch(observedAt ?? this.dependencies.clock.now())
     return !this.dependencies.embedded && this.dependencies.canCollect()
       ? this.dependencies.composer.compose({ eventType: 'VISIT', fields: this.currentEntry ?? {} }).ok
       : false

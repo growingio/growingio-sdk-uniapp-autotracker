@@ -335,4 +335,77 @@ describe('ordinary H5 runtime', () => {
       expect(embedded.queuedEvents()).toEqual([])
     },
   )
+
+  it('starts activity timeout tracking on Web after user switch and collection resume', async () => {
+    let nextSession = 1
+    const host = webHost()
+    const tracker = createWebTracker(host.browser, {
+      ...factories,
+      sessionIdFactory: () => `web-session-${nextSession++}`,
+    })
+    expect(tracker.init({ ...config, sessionExpires: 1, dataCollect: false })).toBe(true)
+    installWebLifecycle(host.browser, tracker)
+    expect(await tracker.whenReady()).toBe(true)
+
+    expect(tracker.setOptions({ dataCollect: true })).toBe(true)
+    const resumedSession = tracker.queuedEvents().find(event => event.eventType === 'VISIT')?.sessionId
+    expect(resumedSession).toBeTruthy()
+
+    vi.setSystemTime(Date.now() + 61_000)
+    expect(tracker.track('after_resume_idle')).toBe(true)
+    const afterResumeSession = tracker.queuedEvents().at(-1)?.sessionId
+    expect(afterResumeSession).toBeTruthy()
+    expect(afterResumeSession).not.toBe(resumedSession)
+
+    expect(tracker.setUserId('user-a')).toBe(true)
+    expect(tracker.setUserId('user-b')).toBe(true)
+    const switchedSession = tracker.queuedEvents().filter(event => event.eventType === 'VISIT').at(-1)?.sessionId
+    expect(switchedSession).toBeTruthy()
+    expect(switchedSession).not.toBe(afterResumeSession)
+
+    vi.setSystemTime(Date.now() + 61_000)
+    expect(tracker.track('after_switch_idle')).toBe(true)
+    expect(tracker.queuedEvents().at(-1)?.sessionId).not.toBe(switchedSession)
+  })
+
+  it('falls back to document.title when uni-app H5 navigationBarTitleText is empty', async () => {
+    const host = webHost()
+    const { tracker, hooks } = initializeVue(host)
+    const page = { $mpType: 'page', $page: { route: 'offers', meta: { navigationBar: { titleText: '' } } } }
+    hooks.onLoad!.call(page)
+    hooks.onShow!.call(page)
+    expect(await tracker.whenReady()).toBe(true)
+    expect(tracker.queuedEvents().find(event => event.eventType === 'PAGE')?.title).toBe('Offers')
+    expect(tracker.track('custom_after_empty_nav_title')).toBe(true)
+    expect(tracker.queuedEvents().at(-1)?.title).toBe('Offers')
+  })
+
+  it('uses updated hashtag option in lifecycle snapshots after retrying failed Web init', async () => {
+    vi.resetModules()
+    const host = webHost()
+    host.browser.location.hash = '#section?from=retry'
+    vi.stubGlobal('window', host.browser)
+    vi.stubGlobal('uni', { getSystemInfoSync: () => ({ uniPlatform: 'h5' }) })
+    try {
+      const { default: gdp } = await import('../../index.js')
+      let tracker!: import('../../index.js').GioPluginRuntime
+      let hooks!: Record<string, (this: Record<string, unknown>, options?: unknown) => void>
+      const uniVue = { mixin: (value: Readonly<Record<string, unknown>>) => { hooks = value as typeof hooks } }
+      gdp('registerPlugins', [{ name: 'retry-hashtag', install: value => { tracker = value } }])
+
+      host.values.set('gdp_user_id', '{corrupt')
+      expect(gdp('init', 'account', 'source', { uniVue, storageType: 'localstorage', hashtag: false })).toBe(true)
+      expect(await tracker.whenReady()).toBe(false)
+
+      host.values.delete('gdp_user_id')
+      expect(gdp('init', 'account', 'source', { uniVue, storageType: 'localstorage', hashtag: true })).toBe(true)
+      expect(await tracker.whenReady()).toBe(true)
+      const app = { $mpType: 'app' }, page = { $mpType: 'page', $page: { route: 'offers' } }
+      hooks.onLaunch!.call(app)
+      hooks.onShow!.call(app)
+      hooks.onLoad!.call(page)
+      hooks.onShow!.call(page)
+      expect(tracker.queuedEvents().find(event => event.eventType === 'PAGE')).toMatchObject({ path: 'section', query: 'from=retry' })
+    } finally { vi.unstubAllGlobals() }
+  })
 })

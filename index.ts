@@ -89,7 +89,7 @@ function record(value: unknown): Readonly<Record<string, unknown>> | null {
 type ResolvedHost = Readonly<{ host: AppRuntimeHost | MiniProgramHost; target: Exclude<RuntimeTarget, 'web'> }>
   | Readonly<{ host: Readonly<Record<string, unknown>> | null; target: 'web'; browser: Window }>
 
-let retryContext: Readonly<{ app: UniAppVueApp; runtime: ResolvedHost }> | null = null
+let retryContext: { app: UniAppVueApp; runtime: ResolvedHost; hashtag: boolean } | null = null
 
 /** 优先识别构建平台和 uni 宿主，仅在浏览器入口中使用 DOM。 */
 function runtimeHost(): ResolvedHost | null {
@@ -167,7 +167,9 @@ export const gdp = ((command: unknown, ...args: readonly unknown[]): boolean | s
       const config = normalizeInitOptions({ ...init, accountId: args[0], dataSourceId: args[1] }, runtime.target === 'app' ? undefined : runtime.target)
       if (!config.ok || runtime.target !== 'web' && config.config.miniprogram !== undefined
         && !matchesMiniProgramAppId(runtime.host, config.config.miniprogram.appId)) return false
-      return gdpTracker.init({ ...init, accountId: args[0], dataSourceId: args[1] })
+      if (!gdpTracker.init({ ...init, accountId: args[0], dataSourceId: args[1] })) return false
+      retryContext.hashtag = config.config.web?.hashtag === true
+      return true
     }
     if (gdpTracker !== null) {
       try { globalThis.console?.warn('[GrowingIO]：SDK重复初始化，请检查是否重复加载SDK或接入其他平台SDK导致冲突!') }
@@ -209,12 +211,12 @@ export const gdp = ((command: unknown, ...args: readonly unknown[]): boolean | s
     const registered = new Set(tracker.registeredPluginNames())
     const builtinPlugins = pendingGdpPlugins.filter(isBuiltinPlugin).filter((plugin) => !registered.has(plugin.name))
     if (!tracker.registerPlugins(...builtinPlugins) || !tracker.init({ ...init, accountId: args[0], dataSourceId: args[1] })) return false
-    retryContext = { app: uniVue, runtime }
+    retryContext = { app: uniVue, runtime, hashtag: config.config.web?.hashtag === true }
     if (runtime.target === 'web') {
       const { browser } = runtime
-      const hashtag = config.config.web?.hashtag
-      if (runtime.host === null) installWebLifecycle(browser, tracker, hashtag)
-      else readPageTitle = installUniAppLifecycle(uniVue, tracker, { host, web: { entry: () => webEntrySnapshot(browser, hashtag), title: () => browser.document.title } })
+      const readHashtag = () => retryContext?.hashtag === true
+      if (runtime.host === null) installWebLifecycle(browser, tracker, readHashtag)
+      else readPageTitle = installUniAppLifecycle(uniVue, tracker, { host, web: { entry: () => webEntrySnapshot(browser, readHashtag()), title: () => browser.document.title } })
     } else installUniAppLifecycle(uniVue, tracker, { host, miniprogram: runtime.target === 'app' ? undefined : runtime.target })
     gdpTracker = tracker
     installCustomerPlugins(tracker)

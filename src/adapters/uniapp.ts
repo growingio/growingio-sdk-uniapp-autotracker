@@ -151,7 +151,10 @@ export function installUniAppLifecycle(app: UniAppVueApp, target: LifecycleTarge
       const bridge = pageBridge(this)
       if (bridge !== null) {
         currentPage = this
-        const title = typeof this.gioPageTitle === 'string' ? this.gioPageTitle : titles.get(this) ?? pageTitle(this, miniprogram === undefined) ?? options.web?.title() ?? null
+        const configuredTitle = pageTitle(this, miniprogram === undefined)
+        const title = typeof this.gioPageTitle === 'string'
+          ? this.gioPageTitle
+          : titles.get(this) ?? (configuredTitle !== null && configuredTitle.length > 0 ? configuredTitle : null) ?? options.web?.title() ?? null
         bridge.onShow(unimp ? unimpTitle(title) : title)
       }
       else if (isApp(this)) { target.onAppShow(entry(showOptions, false)); firstShow = false }

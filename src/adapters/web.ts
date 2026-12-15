@@ -31,10 +31,10 @@ export function webEntrySnapshot(browser: Window, hashtag = false): AppEntrySnap
 }
 
 /** Standalone browser hosting uses document navigation; uni-app H5 uses its Vue hooks. */
-export function installWebLifecycle(browser: Window, tracker: TrackerRuntime, hashtag = false): void {
+export function installWebLifecycle(browser: Window, tracker: TrackerRuntime, hashtag: boolean | (() => boolean) = false): void {
   let current: { id: string; entry: AppEntrySnapshot } | null = null
   let pageNumber = 0
-  const entry = () => webEntrySnapshot(browser, hashtag)
+  const entry = () => webEntrySnapshot(browser, typeof hashtag === 'function' ? hashtag() : hashtag)
   const showPage = () => {
     const next = entry()
     if (current !== null && current.entry.path === next.path && current.entry.query === next.query) return
