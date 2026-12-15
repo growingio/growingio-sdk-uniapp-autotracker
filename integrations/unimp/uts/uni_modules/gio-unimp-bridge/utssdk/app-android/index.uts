@@ -2,6 +2,7 @@ import HashMap from 'java.util.HashMap'
 import GrowingUniAppPlugin from 'com.growingio.android.uniapp.GrowingUniAppPlugin'
 import { ConfigureUniMPBridge, DispatchUniMPEvent, UniMPBridgePermissions } from '../interface.uts'
 
+/** 将 UTS 权限对象转换为 Android HashMap 后下发给 GrowingUniAppPlugin.configure。 */
 export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions: UniMPBridgePermissions | null): void {
   try {
     if (permissions == null) {
@@ -20,6 +21,7 @@ export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions:
   }
 }
 
+/** 校验非空参数后将 UniMP 事件转发给 Android GrowingUniAppPlugin.onUniMPEvent。 */
 export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string | null, event: string | null, data: any | null): void {
   try {
     if (appId == null || appId.length == 0 || event == null || event.length == 0 || data == null) {

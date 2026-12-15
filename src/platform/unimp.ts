@@ -5,6 +5,7 @@ import { createUniMPTransport, type UniMPGuestHost } from './unimp-transport.js'
 
 export type { UniMPGuestHost } from './unimp-transport.js'
 
+/** 创建 UniMP 客体运行时，装配单向桥接传输层与自动采集分发器。 */
 export function createUniMPTracker(
   host: UniMPGuestHost,
   transport?: HybridOptions['transport'],

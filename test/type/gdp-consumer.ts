@@ -67,7 +67,7 @@ command('init', 'account-id', 'data-source-id', { uniVue: app, appId: 'wx123', s
 command('identify', { id: 'device' })
 // @ts-expect-error getGioInfo 返回可空查询串，不能当作布尔命令。
 const infoAccepted: boolean = command('getGioInfo')
-// @ts-expect-error 不再支持旧版原生模块传输选项。
+// @ts-expect-error transport 仅接受 auto / host-event / native-event。
 command('registerPlugins', [{ name: 'gioHybridAdapter', options: { transport: 'native-module' } }])
 // @ts-expect-error 标识增强需要明确选择已支持字段。
 command('registerPlugins', [{ name: 'gioNativeIdentifiers', options: { fields: ['unknown'] } }])
