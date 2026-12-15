@@ -1,6 +1,6 @@
 # UniMP iOS 双宿主联调示例
 
-本目录包含 iOS 原生 UIKit 宿主（`native/`、`shared/`）与 uni-app iOS 宿主（`cloud/`）两套联调示例，共用客体 [`demo/unimp-android-guest`](../unimp-android-guest/README.md) 导出的 `__UNI__834057E` `.wgt` 包。完整跨端接入说明见 [`integrations/unimp/README.md`](../../integrations/unimp/README.md)。
+本目录包含 iOS 原生 UIKit 宿主（`native/`、`shared/`）与 uni-app iOS 宿主（`cloud/`）两套联调示例，共用客体 [`demo/unimp/guest/fixture`](../../guest/fixture/README.md)（或完整演示客体 [`demo/unimp/guest/showcase`](../../guest/showcase/README.md)）导出的 `__UNI__834057E` `.wgt` 包。完整跨端接入说明见 [`integrations/unimp/README.md`](../../../../integrations/unimp/README.md)。
 
 ## 1. iOS 原生宿主（`native/` & `shared/`）
 
@@ -25,7 +25,7 @@
 
 ## 2. uni-app iOS 宿主（`cloud/`）
 
-- 将 [`integrations/unimp/uts/uni_modules/gio-unimp-bridge/`](../../integrations/unimp/uts/uni_modules/gio-unimp-bridge/) 复制到 `cloud/uni_modules/gio-unimp-bridge/`。
+- 将 [`integrations/unimp/uts/uni_modules/gio-unimp-bridge/`](../../../../integrations/unimp/uts/uni_modules/gio-unimp-bridge/) 复制到 `cloud/uni_modules/gio-unimp-bridge/`。
 - 确保宿主原生工程已集成 `GrowingAnalytics/UniApp`。
 - 在 [`cloud/pages/index/index.nvue`](./cloud/pages/index/index.nvue) 中通过 `gio-unimp-bridge` 配置白名单并将 `onUniMPEventReceive` 回调透传给 `dispatchUniMPEvent`：
   ```js
@@ -41,4 +41,4 @@
 ## 3. 联调核对要点
 
 1. 宿主初始化原生 GrowingAnalytics（测试项目 `gio-unimp-android`、数据源 `unimp-android`、`idMappingEnabled = YES`），可通过 `Info.plist` 的 `GIOUniMPDemoCollector` 指定联调 Collector 地址（默认 `http://127.0.0.1:18799`）。
-2. 先安装共享 `.wgt`、设置宿主测试身份并提交宿主对照事件，再打开客体按 [客体操作顺序](../unimp-android-guest/README.md#操作顺序) 验证 5 类事件、可信 `domain`（`__UNI__834057E`）、共享会话、身份写入开关及 JSON / Protobuf 双模式上报。
+2. 先安装共享 `.wgt`、设置宿主测试身份并提交宿主对照事件，再打开客体按 [客体操作顺序](../../guest/fixture/README.md#操作顺序) 验证 5 类事件、可信 `domain`（`__UNI__834057E`）、共享会话、身份写入开关及 JSON / Protobuf 双模式上报。

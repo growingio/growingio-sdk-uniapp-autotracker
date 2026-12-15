@@ -10,7 +10,7 @@ import { normalizeAutoTrackCall } from '../../src/plugins/gioEventAutoTracking/i
 import { mountAutoTrackSfc } from '../support/autotrack-fixture.js'
 import { compileMiniAutoTrack } from '../support/miniprogram-autotrack-fixture.js'
 
-const pagePath = resolve(import.meta.dirname, '../../demo/pages/autotrack/autotrack.vue')
+const pagePath = resolve(import.meta.dirname, '../../demo/uniapp/pages/autotrack/autotrack.vue')
 const pageSource = readFileSync(pagePath, 'utf8')
 
 /** 从真实 demo 模板提取唯一条件按钮，避免复制待测表达式。 */

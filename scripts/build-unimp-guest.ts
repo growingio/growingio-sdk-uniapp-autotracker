@@ -19,7 +19,7 @@ const compilerVersion = require('@dcloudio/vite-plugin-uni/package.json').versio
 const buildState = JSON.parse(await readFile(join(root, 'dist/build-state.json'), 'utf8')) as { sourceHash: string }
 assert.equal(buildState.sourceHash, await sourceHash(), '请先运行 pnpm run build:sdk')
 
-const fixture = join(root, 'demo/unimp-android-guest')
+const fixture = join(root, 'demo/unimp/guest/fixture')
 const stage = await mkdtemp(join(tmpdir(), 'gio-unimp-wgt-'))
 try {
   for (const entry of ['App.vue', 'index.html', 'main.ts', 'pages', 'pages.json', 'sdk-state.ts', 'vite.config.ts']) {

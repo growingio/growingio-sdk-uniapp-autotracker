@@ -159,7 +159,7 @@ describe('SDK 公共命令与完整核心链路', () => {
     const { gdp, app, received, start } = await sdk('harmonyos')
     const tracker = await start({ idMapping: true, debug: true, dataCollect: true })
     tracker.onAppShow({ path: '/pages/index', query: '' })
-    const source = readFileSync(new URL('../../demo/pages/index/index.vue', import.meta.url), 'utf8')
+    const source = readFileSync(new URL('../../demo/uniapp/pages/index/index.vue', import.meta.url), 'utf8')
       .replace(/<template>[\s\S]*?<\/template>/, '<template><button data-title="发送首页自定义事件" @click="trackQuick($event)">{{ note }}</button></template>')
       .replace('<script>', '<script>\nimport { app } from "@repro/context"')
       .replace('trackQuick() {', `trackQuick() {

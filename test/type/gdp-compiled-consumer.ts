@@ -3,7 +3,7 @@ import sdkGdp, {
   type GioAttributes,
   type GioGdpInitOptions,
   type GioPlugin,
-} from '../../demo/uni_modules/gio-uniapp-autotracker/index.js'
+} from '../../demo/uniapp/uni_modules/gio-uniapp-autotracker/index.js'
 
 const app = {
   mixin(_options: Readonly<Record<string, unknown>>): void {},

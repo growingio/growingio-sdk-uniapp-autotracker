@@ -15,7 +15,7 @@ artifacts="$PWD/test-results/unimp-android/artifacts"
 module_dir="$stage/uni_modules/gio-uniapp-autotracker"
 cli=/Applications/HBuilderX.app/Contents/MacOS/cli
 mkdir -p "$module_dir" "$artifacts"
-cp -R demo/unimp-android-guest/. "$stage/"
+cp -R demo/unimp/guest/fixture/. "$stage/"
 cp -R dist/uni_modules/gio-uniapp-autotracker/. "$module_dir/"
 "$cli" project open --path "$stage"
 "$cli" publish --platform APP --type wgt --project gio-unimp-android-guest \

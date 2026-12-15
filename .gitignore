@@ -8,10 +8,13 @@ test-results/
 # 内部设计、评审和验收资料保留在本地。
 doc/
 docs/
-demo/manifest.json
-demo/harmony-configs/build-profile.json5
-demo/unpackage/
-demo/dist/
-demo/uni_modules/
-demo/.hbuilderx/
-demo/env.js
+demo/uniapp/manifest.json
+demo/uniapp/harmony-configs/build-profile.json5
+demo/uniapp/unpackage/
+demo/uniapp/dist/
+demo/uniapp/uni_modules/
+demo/uniapp/.hbuilderx/
+demo/uniapp/env.js
+demo/unimp/guest/showcase/unpackage/
+demo/unimp/guest/showcase/uni_modules/
+demo/unimp/guest/showcase/.hbuilderx/

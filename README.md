@@ -270,7 +270,10 @@ gdp('track', 'purchase_completed', attributes)
 
 ## 示例
 
-项目内提供了可运行的 showcase demo，展示生命周期、页面上下文、自定义事件、用户身份/属性、无埋点交互与 `dataCollect` 动态开关等完整用法。可用 HBuilderX 打开 `demo/` 目录运行体验。
+项目内按接入形态提供了完整示例工程，详见 [demo/README.md](./demo/README.md)：
+
+- **传统 uni-app（八端小程序 & HarmonyOS App）**：位于 `demo/uniapp/`，展示生命周期、页面上下文、自定义事件、用户身份/属性、无埋点交互与 `dataCollect` 动态开关等完整用法，可用 HBuilderX 打开运行体验。
+- **内嵌 UniMP（客体 & 三端宿主）**：位于 `demo/unimp/`，包含 4-Tab 完整功能演示客体（`demo/unimp/guest/showcase/`）、联调客体（`demo/unimp/guest/fixture/`）以及 Android / iOS / HarmonyOS 宿主工程（`demo/unimp/hosts/`）。
 
 ## 许可证
 

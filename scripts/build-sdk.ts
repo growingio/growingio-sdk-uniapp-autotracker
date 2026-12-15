@@ -98,11 +98,11 @@ await writeFile(join(modulesDir, 'package.json'), `${JSON.stringify({
 
 // 清单记录同一次构建的实际文件，用于检查遗漏、旧文件和两渠道的公共代码一致性。
 await writeFile(join(dist, 'build-state.json'), JSON.stringify({ sourceHash: await sourceHash(), npm: await hashes(npmDir), uni: await hashes(modulesDir) }, null, 2))
-const demoModule = join(root, 'demo/uni_modules', uniModuleId)
+const demoModule = join(root, 'demo/uniapp/uni_modules', uniModuleId)
 await rm(demoModule, { recursive: true, force: true })
 await cp(modulesDir, demoModule, { recursive: true })
 try {
-  await copyFile(join(root, 'demo/manifest.example.json'), join(root, 'demo/manifest.json'), constants.COPYFILE_EXCL)
+  await copyFile(join(root, 'demo/uniapp/manifest.example.json'), join(root, 'demo/uniapp/manifest.json'), constants.COPYFILE_EXCL)
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
 }

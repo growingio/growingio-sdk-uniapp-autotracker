@@ -1,6 +1,6 @@
 # UniMP Android 双宿主联调示例
 
-本目录包含 Android 原生宿主（`native/`、`java/`、`android/`）与 uni-app Android 宿主（`cloud/`）两套联调示例，共用客体 [`demo/unimp-android-guest`](../unimp-android-guest/README.md) 导出的 `__UNI__834057E` `.wgt` 包。完整跨端接入说明见 [`integrations/unimp/README.md`](../../integrations/unimp/README.md)。
+本目录包含 Android 原生宿主（`native/`、`java/`、`android/`）与 uni-app Android 宿主（`cloud/`）两套联调示例，共用客体 [`demo/unimp/guest/fixture`](../../guest/fixture/README.md)（或完整演示客体 [`demo/unimp/guest/showcase`](../../guest/showcase/README.md)）导出的 `__UNI__834057E` `.wgt` 包。完整跨端接入说明见 [`integrations/unimp/README.md`](../../../../integrations/unimp/README.md)。
 
 ## 1. Android 原生宿主（`native/` & `java/`）
 
@@ -23,7 +23,7 @@
 
 ## 2. uni-app Android 宿主（`cloud/`）
 
-- 将 [`integrations/unimp/uts/uni_modules/gio-unimp-bridge/`](../../integrations/unimp/uts/uni_modules/gio-unimp-bridge/) 复制到 `cloud/uni_modules/gio-unimp-bridge/`。
+- 将 [`integrations/unimp/uts/uni_modules/gio-unimp-bridge/`](../../../../integrations/unimp/uts/uni_modules/gio-unimp-bridge/) 复制到 `cloud/uni_modules/gio-unimp-bridge/`。
 - 确保宿主原生壳已按上文集成 GrowingIO Android SDK 与 `:growingio-uniapp`（预编译 AAR 宿主按需注册 `UniAppLibraryGioModule`）。
 - 在 [`cloud/host.js`](./cloud/host.js) 中调用 `configureUniMPBridge` 配置白名单，并将 `uni.requireNativePlugin('uniMP').onUniMPEventReceive` 收到的事件直接透传给 `dispatchUniMPEvent`：
   ```js
@@ -39,4 +39,4 @@
 ## 3. 联调核对要点
 
 1. 宿主在主进程初始化原生 GrowingIO SDK（测试项目 `gio-unimp-android`、数据源 `unimp-android`、`idMappingEnabled = true`），Collector 默认指向 `http://127.0.0.1:18799`（真机联调可通过 `adb reverse tcp:18799 tcp:18799` 转发）。
-2. 先安装共享 `.wgt`、设置宿主测试身份并提交宿主对照事件，再打开客体按 [客体操作顺序](../unimp-android-guest/README.md#操作顺序) 验证 5 类事件、可信 `domain`（`__UNI__834057E`）、共享会话、身份写入开关与采集门禁。
+2. 先安装共享 `.wgt`、设置宿主测试身份并提交宿主对照事件，再打开客体按 [客体操作顺序](../../guest/fixture/README.md#操作顺序) 验证 5 类事件、可信 `domain`（`__UNI__834057E`）、共享会话、身份写入开关与采集门禁。

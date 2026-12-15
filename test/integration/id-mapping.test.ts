@@ -121,7 +121,7 @@ async function identityDemo(target: typeof appTargets[number], idMapping = true)
   tracker.onPageShow('user', '用户身份')
   expect(gdp('setUserId', 'demo-user-001')).toBe(true)
   const { dispatchAutoTrack } = await import('../../autotrack.js')
-  const source = readFileSync(new URL('../../demo/pages/user/user.vue', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../../demo/uniapp/pages/user/user.vue', import.meta.url), 'utf8')
   const fixture = mountAutoTrackSfc(source, (probe, event) => dispatchAutoTrack(probe as Parameters<typeof dispatchAutoTrack>[0], event))
   /** 执行页面中实际编译的设置按钮监听器。 */
   function click() {

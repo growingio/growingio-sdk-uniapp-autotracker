@@ -79,9 +79,9 @@ require(${JSON.stringify(compilerRequire.resolve('@dcloudio/vite-plugin-uni/dist
       tabBar: { list: [{ pagePath: 'pages/home/index', text: '首页' }, { pagePath: 'pages/detail/index', text: '详情' }] },
     }))
     await writeFile(join(project, 'manifest.json'), JSON.stringify({ name: 'SDK compile fixture', appid: '__UNI__SDK_FIXTURE', versionName: '0.1.0', versionCode: '100', vueVersion: '3', ...Object.fromEntries(targets.map(target => [target, { appid: target === 'mp-weixin' ? 'touristappid' : 'fixture' }])) }))
-    const main = await readFile(join(root, 'demo/main.ts'), 'utf8')
+    const main = await readFile(join(root, 'demo/uniapp/main.ts'), 'utf8')
     await writeFile(join(project, 'main.ts'), main.replace(`'@/uni_modules/${uniModuleId}/index.js'`, JSON.stringify(entry)))
-    for (const file of ['sdk-state.ts', 'miniprogram-config.ts']) await cp(join(root, 'demo', file), join(project, file))
+    for (const file of ['sdk-state.ts', 'miniprogram-config.ts']) await cp(join(root, 'demo/uniapp', file), join(project, file))
     for (const target of targets) {
       for (const mode of ['production', 'development']) {
         for (const instrumented of [true, false]) {

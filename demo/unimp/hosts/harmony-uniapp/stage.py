@@ -11,8 +11,8 @@ import tempfile
 
 
 HERE = Path(__file__).resolve().parent
-NATIVE = HERE.with_name('unimp-harmony-host')
-UTS_BRIDGE = HERE.parents[1] / 'integrations/unimp/uts/uni_modules/gio-unimp-bridge'
+NATIVE = HERE.with_name('harmony')
+UTS_BRIDGE = HERE.parents[3] / 'integrations/unimp/uts/uni_modules/gio-unimp-bridge'
 HOST_ID = '__UNI__9A5108E'
 
 
