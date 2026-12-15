@@ -13,7 +13,7 @@ function stringRecord(entry: WebStorageRead) {
   return typeof entry.value === 'string' ? { kind: 'value' as const, value: entry.value } : { kind: 'corrupt' as const }
 }
 
-function webState(browser: Window, config: ResolvedGioConfig, pageTitle?: () => string | null): WebRuntimeState {
+function webState(browser: Window, config: ResolvedGioConfig, isCollecting: () => boolean, pageTitle?: () => string | null): WebRuntimeState {
   const options = config.web!
   const storage = createWebStorage(browser, options)
   if (storage.kind === 'memory') globalThis.console?.warn('[GrowingIO]: Web identity storage is in memory and will expire on reload')
@@ -46,8 +46,9 @@ function webState(browser: Window, config: ResolvedGioConfig, pageTitle?: () => 
       throw new Error('web_embedded_snapshot_unavailable')
     }
   }
+  const activeCollecting = (): boolean => embedded?.collecting ?? isCollecting()
   const renewEmbeddedSession = (): boolean => {
-    if (embedded === null || embedded.collecting === false || !embedded.ownsSession()) return false
+    if (embedded === null || !activeCollecting() || !embedded.ownsSession()) return false
     if (sessionId && !embedded.strict) {
       const latest = storage.read(sessionKey)
       if (latest.kind !== 'value' || latest.value !== sessionId) return false
@@ -57,27 +58,36 @@ function webState(browser: Window, config: ResolvedGioConfig, pageTitle?: () => 
     return true
   }
   let keepAliveTimer: number | undefined
+  let pageHidden = false
   const stopKeepAlive = (): void => {
     if (keepAliveTimer !== undefined) browser.clearTimeout(keepAliveTimer)
     keepAliveTimer = undefined
   }
   const scheduleKeepAlive = (): void => {
-    if (keepAliveTimer !== undefined || embedded === null || embedded.routingOnly
-      || !(embedded.collecting ?? config.dataCollect) || !embedded.ownsSession()) return
+    if (keepAliveTimer !== undefined || pageHidden || embedded === null || embedded.routingOnly
+      || !activeCollecting() || !embedded.ownsSession()) return
     keepAliveTimer = browser.setTimeout(() => {
       keepAliveTimer = undefined
       if (renewEmbeddedSession()) scheduleKeepAlive()
     }, Math.max(1, timeout * 0.8))
   }
+  const onPageHide = (): void => {
+    pageHidden = true
+    stopKeepAlive()
+  }
+  const onPageShow = (): void => {
+    pageHidden = false
+    scheduleKeepAlive()
+  }
   let watchingPage = false
   const synchronized = (): true => {
     if (embedded !== null) {
-      embedded.renew()
+      if (activeCollecting()) embedded.renew()
       scheduleKeepAlive()
       if (!watchingPage) {
         watchingPage = true
-        browser.addEventListener('pagehide', stopKeepAlive)
-        browser.addEventListener('pageshow', scheduleKeepAlive)
+        browser.addEventListener('pagehide', onPageHide)
+        browser.addEventListener('pageshow', onPageShow)
       }
     }
     return true
@@ -86,6 +96,10 @@ function webState(browser: Window, config: ResolvedGioConfig, pageTitle?: () => 
     identity,
     embedded,
     currentTitle: () => pageTitle?.() ?? browser.document.title,
+    setCollecting(collecting: boolean) {
+      if (!collecting) stopKeepAlive()
+      else if (watchingPage) scheduleKeepAlive()
+    },
     synchronizeEmbeddedSession() {
       if (embedded === null || embedded.routingOnly) return true
       if (!embedded.strict && !embedded.ownsSession()) return false
@@ -158,7 +172,7 @@ export function createWebTracker(browser: Window, options: AppRuntimeOptions, pa
   return new TrackerRuntime({
     target: 'web',
     storage,
-    web: config => webState(browser, config, pageTitle),
+    web: (config, isCollecting) => webState(browser, config, isCollecting, pageTitle),
     clock: { now: Date.now },
     timezone: { getOffsetMinutes: () => new Date().getTimezoneOffset() },
     deviceIdFactory: options.deviceIdFactory,

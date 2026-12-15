@@ -281,4 +281,35 @@ describe('H5 WebView runtime', () => {
       expect(event.userKey).toBeUndefined()
     }
   })
+
+  it.each([false, true])('stops embedded keepAlive on setOptions({ dataCollect: false }), skips pageshow while paused, and resumes on re-enable (strict=%s)', async strict => {
+    const mini = await miniSender()
+    const hostParams = new URLSearchParams(mini.tracker.getGioInfo()!)
+    hostParams.delete('giodatacollect')
+    const page = webPage(`/offers?${hostParams}`, new Map(), 'miniProgram')
+    vi.spyOn(page.browser, 'fetch').mockImplementation(() => new Promise<Response>(() => undefined))
+    const tracker = await boot(page, { appId: mini.appId, sessionExpires: 1 / 60, embeddedAdapter: { strict } })
+    const initial = JSON.parse(page.values.get('gdp_embedded_new_device')!)
+    await vi.advanceTimersByTimeAsync(801)
+    const renewed = JSON.parse(page.values.get('gdp_embedded_new_device')!)
+    expect(renewed.value.expiresAt).toBeGreaterThan(initial.value.expiresAt)
+
+    expect(tracker.setOptions({ dataCollect: false })).toBe(true)
+    const pausedSnapshot = page.values.get('gdp_embedded_new_device')
+    const pausedSession = page.values.get('account_gdp_session_id')
+    await vi.advanceTimersByTimeAsync(1602)
+    expect(page.values.get('gdp_embedded_new_device')).toBe(pausedSnapshot)
+    expect(page.values.get('account_gdp_session_id')).toBe(pausedSession)
+
+    page.browser.dispatchEvent(new Event('pagehide'))
+    page.browser.dispatchEvent(new Event('pageshow'))
+    await vi.advanceTimersByTimeAsync(801)
+    expect(page.values.get('gdp_embedded_new_device')).toBe(pausedSnapshot)
+    expect(page.values.get('account_gdp_session_id')).toBe(pausedSession)
+
+    expect(tracker.setOptions({ dataCollect: true })).toBe(true)
+    await vi.advanceTimersByTimeAsync(801)
+    const resumed = JSON.parse(page.values.get('gdp_embedded_new_device')!)
+    expect(resumed.value.expiresAt).toBeGreaterThan(renewed.value.expiresAt)
+  })
 })

@@ -104,6 +104,27 @@ describe('ordinary H5 runtime', () => {
     expect(webEntrySnapshot(host.browser, true)).toEqual({ path: '/details', query: '%broken=1&campaign=first&sku=2', referralPage: 'https://external.example/inbound?utm_source=outside' })
   })
 
+  it('preserves hash prefix and base pathname in referralPage for hashtag referrers while stripping host params', () => {
+    const host = webHost()
+    Object.defineProperty(host.browser.document, 'referrer', {
+      configurable: true,
+      value: 'https://external.example/#/detail?id=1&giou=host-device',
+    })
+    expect(webEntrySnapshot(host.browser, true).referralPage).toBe('https://external.example/#/detail?id=1')
+
+    Object.defineProperty(host.browser.document, 'referrer', {
+      configurable: true,
+      value: 'https://external.example/app/?from=1&giou=host-device#/detail?id=2&gios=host-session',
+    })
+    expect(webEntrySnapshot(host.browser, true).referralPage).toBe('https://external.example/app/?from=1#/detail?id=2')
+
+    Object.defineProperty(host.browser.document, 'referrer', {
+      configurable: true,
+      value: 'https://external.example/#section?tab=hot&giocs1=host-user',
+    })
+    expect(webEntrySnapshot(host.browser, true).referralPage).toBe('https://external.example/#section?tab=hot')
+  })
+
   it('deduplicates unchanged navigation and restores a page from the browser back-forward cache', async () => {
     const host = webHost()
     const tracker = initialize(host)

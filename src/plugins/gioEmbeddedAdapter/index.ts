@@ -88,6 +88,11 @@ function decodeHostField(key: string, raw: string): string | boolean {
   return value
 }
 
+function decodeQueryKey(key: string): string {
+  try { return decodeURIComponent(key) }
+  catch { return key }
+}
+
 function parseUrlSnapshot(query: string): { fields: RoutedSnapshot; businessQuery: string } | null {
   const fields = Object.create(null) as Record<string, unknown>
   const order: string[] = []
@@ -97,8 +102,9 @@ function parseUrlSnapshot(query: string): { fields: RoutedSnapshot; businessQuer
     const separator = entry.indexOf('=')
     const key = separator === -1 ? entry : entry.slice(0, separator)
     const value = separator === -1 ? '' : entry.slice(separator + 1)
-    if (isWebEmbeddedParameter(key)) {
-      const hostKey = key.toLowerCase()
+    const decodedKey = decodeQueryKey(key)
+    if (isWebEmbeddedParameter(decodedKey)) {
+      const hostKey = decodedKey.toLowerCase()
       fields[hostKey] = decodeHostField(hostKey, value)
     } else {
       fields[key] = value

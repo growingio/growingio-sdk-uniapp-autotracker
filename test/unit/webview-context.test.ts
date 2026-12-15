@@ -220,4 +220,11 @@ describe('H5 WebView context', () => {
     context.renew()
     expect(page.location.search).toBe(`?${hostQuery}`)
   })
+
+  it('recognizes percent-encoded host query keys consistently with route cleanup', () => {
+    const page = web(`/embedded?product=1&${routing}&giou=mini-device&gios=mini-S1&gio%63s1=mini-user&gio%75serkey=mini-key`)
+    const context = readWebEmbeddedContext(page.browser, config, () => time)!
+    expect(context).toMatchObject({ deviceId: 'mini-device', sessionId: 'mini-S1', userId: 'mini-user', userKey: 'mini-key' })
+    expect(page.location.search).toBe('?product=1')
+  })
 })

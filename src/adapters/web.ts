@@ -19,13 +19,23 @@ function webRoute({ pathname, search, hash }: Pick<Location, 'pathname' | 'searc
   return { path, query }
 }
 
+function formatReferralUrl(referrer: URL, hashtag: boolean): string {
+  const searchQuery = businessQuery(referrer.search)
+  const base = `${referrer.origin}${referrer.pathname}${searchQuery ? `?${searchQuery}` : ''}`
+  const route = hashtag || referrer.hash.startsWith('#/') ? referrer.hash.slice(1) : ''
+  if (route === '') return base
+  const separator = route.indexOf('?')
+  const hashPath = separator === -1 ? route : route.slice(0, separator)
+  const hashQuery = separator === -1 ? '' : businessQuery(route.slice(separator + 1))
+  if (hashPath === '' && hashQuery === '') return base
+  return `${base}#${hashPath}${hashQuery ? `?${hashQuery}` : ''}`
+}
+
 /** The host snapshot belongs to the bridge, even when its URL is left intact. */
 export function webEntrySnapshot(browser: Window, hashtag = false): AppEntrySnapshot {
   let referralPage: string | null = null
   try {
-    const referrer = new URL(browser.document.referrer)
-    const { path, query } = webRoute(referrer, hashtag)
-    referralPage = `${referrer.origin}${path}${query ? `?${query}` : ''}`
+    referralPage = formatReferralUrl(new URL(browser.document.referrer), hashtag)
   } catch { /* An absent or invalid referrer does not carry attribution. */ }
   return { ...webRoute(browser.location, hashtag), referralPage }
 }

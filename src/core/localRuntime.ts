@@ -26,6 +26,7 @@ export type WebRuntimeState = Readonly<{
   embedded: WebEmbeddedContext | null
   synchronizeEmbeddedSession(): boolean
   renewEmbeddedSession(): void
+  setCollecting(collecting: boolean): void
   currentTitle(): string
 }>
 
@@ -45,7 +46,7 @@ export type LocalTrackerRuntimeDependencies = Readonly<{
   network?: NetworkPort
   upload?: Readonly<{ transport: TransportPort; runtime: UploaderRuntime }>
   sharedIdentity?: (config: ResolvedGioConfig) => SharedIdentityPersistence
-  web?: (config: ResolvedGioConfig) => WebRuntimeState
+  web?: (config: ResolvedGioConfig, isCollecting: () => boolean) => WebRuntimeState
   nativeIdentifiers?: NativeIdentifiersPort
 }>
 
@@ -75,6 +76,7 @@ type RuntimeState = Readonly<{
   domain: string
   newDevice: boolean
   nativeIdentifiers: NativeIdentifierState | null
+  setWebCollecting: ((collecting: boolean) => void) | null
   synchronizePageTitle(pageShown?: boolean): void
 }>
 
@@ -293,13 +295,22 @@ export class LocalTrackerRuntime {
     const transition = this.lifecycle.setDataCollect(value)
     if (!transition.ok) return false
     if (transition.changed) {
-      if (value === false) this.state?.nativeIdentifiers?.clear()
-      else this.state?.nativeIdentifiers?.refresh()
+      if (value === false) {
+        this.state?.nativeIdentifiers?.clear()
+        this.state?.setWebCollecting?.(false)
+      } else this.state?.nativeIdentifiers?.refresh()
     }
-    if (!transition.sessionRenewalRequired) return true
-    if (this.submitLifecycle('collection-resume', {})) return true
+    if (!transition.sessionRenewalRequired) {
+      if (transition.changed && value === true) this.state?.setWebCollecting?.(true)
+      return true
+    }
+    if (this.submitLifecycle('collection-resume', {})) {
+      this.state?.setWebCollecting?.(true)
+      return true
+    }
     // 初始化暂存区已满时，不能绕过必要的恢复边界而直接开启采集。
     this.lifecycle.setDataCollect(false)
+    this.state?.setWebCollecting?.(false)
     return false
   }
 
@@ -370,7 +381,7 @@ export class LocalTrackerRuntime {
   /** 恢复各类持久状态并装配会话、页面、事件和上传组件，全部就绪后回放暂存调用。 */
   private async hydrate(config: NonNullable<ReturnType<TrackerLifecycle['config']>>): Promise<void> {
     const isApp = config.miniprogram === undefined && config.web === undefined
-    const web = this.dependencies.web?.(config)
+    const web = this.dependencies.web?.(config, () => this.lifecycle.config()?.dataCollect === true)
     const embedded = web?.embedded ?? null
     this.embedded = embedded
     if (embedded !== null) {
@@ -606,6 +617,7 @@ export class LocalTrackerRuntime {
       platform: hydrated.state.systemContext.platform, domain: hydrated.state.systemContext.domain,
       newDevice: hydrated.state.identity.source === 'generated' || hydrated.state.identity.source === 'corrupt',
       nativeIdentifiers,
+      setWebCollecting: web === undefined ? null : collecting => web.setCollecting(collecting),
       synchronizePageTitle,
       autoTrackProfile: this.dependencies.autoTrackProfile ?? (web !== undefined ? null : config.miniprogram === undefined
         ? appCapabilityProfile(hydrated.state.systemContext.platform, typeof __GIO_AUTOTRACK_VERIFICATION__ !== 'undefined' && __GIO_AUTOTRACK_VERIFICATION__ === true)
