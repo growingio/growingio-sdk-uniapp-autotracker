@@ -226,7 +226,7 @@ export function createApp() {
 - **宿主透传**：Android / iOS / HarmonyOS 原生宿主在 UniMP 事件回调中直接透传至三端原生 SDK 独立可选模块 `GrowingUniAppPlugin`；若宿主本身为集成原生 GrowingIO SDK 的 uni-app 移动端工程，可使用 `integrations/unimp/uts/uni_modules/gio-unimp-bridge` UTS 薄封装插件透传。
 - **数据归属与权限**：宿主原生 SDK 统一补齐设备身份、会话与序号，并以可信客体 `appId` 强制覆写事件 `domain`；白名单默认拒绝，身份写入由宿主按客体授权，客体 `idMapping` 须与宿主配置保持一致。
 
-三端原生宿主与 uni-app 宿主完整接入步骤见 [UniMP 接入与联调](https://github.com/growingio/gio-uniapp-autotracker/blob/develop/integrations/unimp/README.md)。
+三端原生宿主与 uni-app 宿主完整接入步骤见 [UniMP 接入与联调](https://github.com/growingio/growingio-sdk-uniapp-autotracker/blob/master/integrations/unimp/README.md)。
 
 ## 隐私与敏感数据
 
