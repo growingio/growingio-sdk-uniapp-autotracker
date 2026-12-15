@@ -1,0 +1,7 @@
+/** UniMP 小程序白名单与身份写入权限映射（key 为 appId，value 为布尔权限开关）。 */
+export type UniMPBridgePermissions = UTSJSONObject
+
+/** 向原生 GrowingUniAppPlugin 下发白名单与权限配置，传 null 清空白名单。 */
+export type ConfigureUniMPBridge = (permissions: UniMPBridgePermissions | null) => void
+/** 将宿主收到的 UniMP 事件原样转发给原生 GrowingUniAppPlugin。 */
+export type DispatchUniMPEvent = (appId: string | null, event: string | null, data: any | null) => void

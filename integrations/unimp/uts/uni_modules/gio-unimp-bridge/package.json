@@ -1,0 +1,86 @@
+{
+  "id": "gio-unimp-bridge",
+  "displayName": "GrowingIO UniMP UTS Bridge",
+  "version": "1.0.0",
+  "description": "GrowingIO UniMP 移动端宿主打通桥 UTS 薄封装插件，将 onUniMPEventReceive 事件透传至 Android / iOS / HarmonyOS 原生 GrowingUniAppPlugin。",
+  "keywords": [
+    "GrowingIO",
+    "uni-app",
+    "UniMP",
+    "UTS",
+    "analytics"
+  ],
+  "repository": "https://github.com/growingio/growingio-sdk-uniapp-autotracker",
+  "license": "Apache-2.0",
+  "engines": {
+    "HBuilderX": ">=4.24"
+  },
+  "dcloudext": {
+    "type": "uts",
+    "sale": {
+      "regular": {
+        "price": "0.00"
+      },
+      "sourcecode": {
+        "price": "0.00"
+      }
+    },
+    "contact": {
+      "qq": ""
+    },
+    "declaration": {
+      "ads": "none",
+      "data": "仅作为 uni-app 移动端宿主与原生 GrowingIO SDK GrowingUniAppPlugin 之间的事件透传薄封装，不单独收集或上传数据。",
+      "permissions": "无额外系统权限"
+    }
+  },
+  "uni_modules": {
+    "dependencies": [],
+    "encrypt": [],
+    "platforms": {
+      "client": {
+        "uni-app": {
+          "vue": {
+            "vue2": "x",
+            "vue3": "√"
+          },
+          "app": {
+            "vue": "√",
+            "nvue": "√",
+            "android": "√",
+            "ios": "√",
+            "harmony": "√"
+          },
+          "web": {
+            "chrome": "x",
+            "safari": "x"
+          },
+          "mp": {
+            "weixin": "x",
+            "alipay": "x",
+            "baidu": "x",
+            "toutiao": "x",
+            "qq": "x",
+            "kuaishou": "x",
+            "jd": "x",
+            "xhs": "x"
+          }
+        },
+        "uni-app-x": {
+          "app": {
+            "android": "√",
+            "ios": "√",
+            "harmony": "√"
+          },
+          "web": {
+            "chrome": "x",
+            "safari": "x"
+          },
+          "mp": {
+            "weixin": "x"
+          }
+        }
+      }
+    }
+  }
+}

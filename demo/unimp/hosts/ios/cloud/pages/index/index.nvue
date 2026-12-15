@@ -1,0 +1,139 @@
+<script>
+import { configureUniMPBridge, dispatchUniMPEvent } from '@/uni_modules/gio-unimp-bridge'
+
+const GUEST_APP_ID = '__UNI__834057E'
+const WGT_FILE = '/static/gio-unimp-mobile.wgt'
+
+export default {
+  data: () => ({
+    ready: false,
+    pending: false,
+    identityWrite: true,
+    result: '正在初始化宿主',
+  }),
+  onReady() {
+    this.initHost()
+  },
+  methods: {
+    callUniMP(method, argument) {
+      return new Promise(resolve => this.unimp[method](argument, resolve))
+    },
+    initHost() {
+      if (this.ready || this.pending) return
+      this.pending = true
+      try {
+        const unimp = uni.requireNativePlugin('uniMP')
+        if (typeof unimp?.installUniMP !== 'function' || typeof unimp?.openUniMP !== 'function' ||
+            typeof unimp?.closeUniMP !== 'function') {
+          this.result = '宿主 UniMP 模块不可用'
+          return
+        }
+        this.unimp = unimp
+        configureUniMPBridge({ [GUEST_APP_ID]: this.identityWrite })
+        if (typeof unimp.onUniMPEventReceive === 'function') {
+          unimp.onUniMPEventReceive((res) => {
+            if (res) dispatchUniMPEvent(res.appid, res.event, res.data)
+          })
+        }
+        this.ready = true
+        this.result = 'gio-unimp-bridge 已就绪'
+      } catch {
+        this.result = '宿主初始化失败'
+      } finally {
+        this.pending = false
+      }
+    },
+    async runGuest(action) {
+      if (!this.ready || this.pending) return
+      this.pending = true
+      try {
+        await action()
+      } catch {
+        this.result = 'UniMP 调用失败'
+      } finally {
+        this.pending = false
+      }
+    },
+    installGuest() {
+      this.runGuest(async () => {
+        const res = await this.callUniMP('installUniMP', { appid: GUEST_APP_ID, wgtFile: WGT_FILE })
+        this.result = res?.code === 0 ? '共享 .wgt 已安装' : '安装失败 ' + (res?.code ?? 'missing')
+      })
+    },
+    openGuest(followUp) {
+      this.runGuest(async () => {
+        const res = await this.callUniMP('openUniMP', { appid: GUEST_APP_ID })
+        if (res?.code !== 0) {
+          this.result = '打开失败 ' + (res?.code ?? 'missing')
+          return
+        }
+        this.result = '已打开客体'
+        if (followUp === 'hide') {
+          setTimeout(() => this.hideGuest(), 8000)
+        } else if (followUp === 'close') {
+          setTimeout(() => this.closeGuest(), 15000)
+        }
+      })
+    },
+    hideGuest() {
+      this.runGuest(async () => {
+        if (typeof this.unimp.hideUniMP !== 'function') {
+          this.result = '当前 UniMP 模块未提供隐藏接口'
+          return
+        }
+        const res = await this.callUniMP('hideUniMP', GUEST_APP_ID)
+        this.result = res?.code === 0 ? '已隐藏客体' : '隐藏失败 ' + (res?.code ?? 'missing')
+      })
+    },
+    showGuest() {
+      this.runGuest(async () => {
+        if (typeof this.unimp.showUniMP !== 'function') {
+          this.result = '当前 UniMP 模块未提供恢复接口'
+          return
+        }
+        const res = await this.callUniMP('showUniMP', GUEST_APP_ID)
+        this.result = res?.code === 0 ? '已恢复客体' : '恢复失败 ' + (res?.code ?? 'missing')
+      })
+    },
+    closeGuest() {
+      this.runGuest(async () => {
+        const res = await this.callUniMP('closeUniMP', GUEST_APP_ID)
+        this.result = res?.code === 0 ? '客体已关闭' : '关闭失败 ' + (res?.code ?? 'missing')
+      })
+    },
+    toggleIdentityWrite() {
+      this.identityWrite = !this.identityWrite
+      configureUniMPBridge({ [GUEST_APP_ID]: this.identityWrite })
+      this.result = this.identityWrite ? '已允许客体写入身份' : '已收回客体身份写入权限'
+    },
+    clearPermissions() {
+      configureUniMPBridge(null)
+      this.result = '已清空客体白名单'
+    },
+  },
+}
+</script>
+
+<template>
+  <scroll-view class="page" scroll-y>
+    <text class="status">{{ result }}</text>
+    <text class="status">客体身份写入{{ identityWrite ? '允许' : '关闭' }}</text>
+    <button v-if="!ready" class="control" :disabled="pending" @click="initHost">初始化宿主</button>
+    <button class="control" :disabled="!ready || pending" @click="installGuest">安装或更新共享 .wgt</button>
+    <button class="control" :disabled="!ready || pending" @click="openGuest()">打开客体</button>
+    <button class="control" :disabled="!ready || pending" @click="openGuest('hide')">打开并在 8 秒后隐藏</button>
+    <button class="control" :disabled="!ready || pending" @click="showGuest">恢复已打开的客体</button>
+    <button class="control" :disabled="!ready || pending" @click="openGuest('close')">打开并在 15 秒后关闭</button>
+    <button class="control" :disabled="!ready || pending" @click="closeGuest">宿主发起关闭</button>
+    <button class="control" :disabled="!ready" @click="toggleIdentityWrite">
+      {{ identityWrite ? '关闭客体身份写入' : '开启客体身份写入' }}
+    </button>
+    <button class="control" :disabled="!ready" @click="clearPermissions">清空白名单</button>
+  </scroll-view>
+</template>
+
+<style scoped>
+.page { flex: 1; padding: 12px; background-color: #f7f8fa; }
+.status { margin-bottom: 8px; color: #1a2836; font-size: 14px; }
+.control { margin-bottom: 4px; font-size: 14px; height: 34px; }
+</style>

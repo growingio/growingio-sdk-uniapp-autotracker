@@ -1,0 +1,13 @@
+{
+  "name": "GrowingIO UniMP iOS",
+  "appid": "__UNI__B16E180",
+  "description": "GrowingIO iOS SDK and UniMP test host",
+  "versionName": "0.3.0",
+  "versionCode": "300",
+  "vueVersion": "3",
+  "uniStatistics": { "enable": false },
+  "app-plus": {
+    "modules": { "UniMP": { "description": "uni小程序" } },
+    "distribute": { "ios": { "appid": "com.growingio.analytics" } }
+  }
+}

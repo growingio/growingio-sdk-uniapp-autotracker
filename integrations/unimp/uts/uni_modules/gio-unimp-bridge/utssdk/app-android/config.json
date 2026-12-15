@@ -1,0 +1,6 @@
+{
+  "minSdkVersion": "21",
+  "dependencies": [
+    "com.growingio.android:uniapp:4.8.0"
+  ]
+}

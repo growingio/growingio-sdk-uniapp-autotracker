@@ -69,9 +69,9 @@ await writeFile(join(modulesDir, 'package.json'), `${JSON.stringify({
   ...packageJson,
   name: uniModuleId,
   id: uniModuleId,
-  displayName: 'GrowingIO uni-app 埋点 SDK（鸿蒙）',
-  description: 'GrowingIO 传统 uni-app Vue 3 数据采集 SDK，本期仅发布鸿蒙端',
-  keywords: ['GrowingIO', 'uni-app', '鸿蒙', '统计', '埋点'],
+  displayName: 'GrowingIO uni-app 埋点 SDK',
+  description: metadata.description,
+  keywords: ['GrowingIO', 'uni-app', '小程序', '统计', '埋点'],
   engines: { node: '>=20.19.0', HBuilderX: '>=5.24' },
   dcloudext: {
     type: 'sdk-js',
@@ -89,20 +89,20 @@ await writeFile(join(modulesDir, 'package.json'), `${JSON.stringify({
       permissions: '网络访问、本地存储',
     },
   },
-  // 本期仅发布鸿蒙端：仅 app.harmony 标 √，其余平台（App 双端、Web、八端小程序）一律 x，避免未验收端被误判为已支持。
+  // 八端小程序、鸿蒙 App 与 UniMP（Android/iOS/HarmonyOS Vue 3 客体）开放交付；.nvue 与 Web 保持不声明。
   uni_modules: { dependencies: [], encrypt: [], platforms: { client: { 'uni-app': {
-    vue: { vue2: 'x', vue3: '√' }, app: { vue: 'x', nvue: 'x', android: 'x', ios: 'x', harmony: '√' },
-    web: { chrome: 'x', safari: 'x' }, mp: Object.fromEntries(MINI_PROGRAM_TARGETS.map(target => [target.slice(3), 'x'])),
+    vue: { vue2: 'x', vue3: '√' }, app: { vue: '√', nvue: 'x', android: '√', ios: '√', harmony: '√' },
+    web: { chrome: 'x', safari: 'x' }, mp: Object.fromEntries(MINI_PROGRAM_TARGETS.map(target => [target.slice(3), '√'])),
   } } } },
 }, null, 2)}\n`)
 
 // 清单记录同一次构建的实际文件，用于检查遗漏、旧文件和两渠道的公共代码一致性。
 await writeFile(join(dist, 'build-state.json'), JSON.stringify({ sourceHash: await sourceHash(), npm: await hashes(npmDir), uni: await hashes(modulesDir) }, null, 2))
-const demoModule = join(root, 'demo/uni_modules', uniModuleId)
+const demoModule = join(root, 'demo/uniapp/uni_modules', uniModuleId)
 await rm(demoModule, { recursive: true, force: true })
 await cp(modulesDir, demoModule, { recursive: true })
 try {
-  await copyFile(join(root, 'demo/manifest.example.json'), join(root, 'demo/manifest.json'), constants.COPYFILE_EXCL)
+  await copyFile(join(root, 'demo/uniapp/manifest.example.json'), join(root, 'demo/uniapp/manifest.json'), constants.COPYFILE_EXCL)
 } catch (error) {
   if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
 }
