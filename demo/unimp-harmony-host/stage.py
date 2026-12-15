@@ -48,6 +48,12 @@ def stage():
             source = sdk_input / 'GrowingAnalytics' if (sdk_input / 'GrowingAnalytics').is_dir() else sdk_input
             shutil.copytree(source, out / 'GrowingAnalytics', ignore=shutil.ignore_patterns('oh_modules', 'build', '.git'))
             pkg['dependencies']['@growingio/analytics'] = 'file:../GrowingAnalytics'
+            profile_path = out / 'build-profile.json5'
+            profile = json.loads(profile_path.read_text())
+            modules = profile.setdefault('modules', [])
+            if not any(module.get('name') == 'GrowingAnalytics' for module in modules):
+                modules.append({'name': 'GrowingAnalytics', 'srcPath': './GrowingAnalytics'})
+            profile_path.write_text(json.dumps(profile, indent=2) + '\n')
         entry_pkg.write_text(json.dumps(pkg, indent=2) + '\n')
     ets = out / 'entry/src/main/ets'
     (ets / 'Collector.ets').write_text('export const collector: string = ' + json.dumps(args.collector) + '\n')

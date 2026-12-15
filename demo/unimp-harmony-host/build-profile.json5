@@ -27,10 +27,6 @@
     {
       "name": "entry",
       "srcPath": "./entry"
-    },
-    {
-      "name": "GrowingAnalytics",
-      "srcPath": "./GrowingAnalytics"
     }
   ]
 }
