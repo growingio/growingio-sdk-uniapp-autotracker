@@ -1,0 +1,12 @@
+{
+  "name": "GrowingIO UniMP Demo",
+  "appid": "__UNI__834057E",
+  "description": "GrowingIO UniMP（uni 小程序）完整功能演示",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "vueVersion": "3",
+  "app-plus": {
+    "usingComponents": true
+  }
+}

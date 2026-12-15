@@ -1,0 +1,70 @@
+{
+  "pages": [
+    {
+      "path": "pages/user/user",
+      "style": {
+        "navigationBarTitleText": "用户与身份"
+      }
+    },
+    {
+      "path": "pages/custom/custom",
+      "style": {
+        "navigationBarTitleText": "自定义事件"
+      }
+    },
+    {
+      "path": "pages/form/form",
+      "style": {
+        "navigationBarTitleText": "表单与无埋点"
+      }
+    },
+    {
+      "path": "pages/bridge/bridge",
+      "style": {
+        "navigationBarTitleText": "桥接与诊断"
+      }
+    },
+    {
+      "path": "pages/sub/sub",
+      "style": {
+        "navigationBarTitleText": "二级页面"
+      }
+    },
+    {
+      "path": "pages/comp/comp",
+      "style": {
+        "navigationBarTitleText": "组件示例"
+      }
+    }
+  ],
+  "tabBar": {
+    "color": "#64748b",
+    "selectedColor": "#1d4ed8",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "black",
+    "list": [
+      {
+        "pagePath": "pages/user/user",
+        "text": "用户"
+      },
+      {
+        "pagePath": "pages/custom/custom",
+        "text": "自定义"
+      },
+      {
+        "pagePath": "pages/form/form",
+        "text": "表单"
+      },
+      {
+        "pagePath": "pages/bridge/bridge",
+        "text": "桥接"
+      }
+    ]
+  },
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "GrowingIO UniMP Demo",
+    "navigationBarBackgroundColor": "#ffffff",
+    "backgroundColor": "#f4f7fa"
+  }
+}

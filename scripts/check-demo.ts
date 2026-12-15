@@ -134,5 +134,40 @@ if (!boundary.changed || boundary.warnings.length > 0) {
   throw new Error('auto-track boundary page must explicitly exclude unsupported listeners and compile without warnings')
 }
 
+// 同步校验 UniMP 4-Tab 完整演示客体的目录结构、初始化接入与无埋点编译。
+const unimpShowcaseRoot = 'demo/unimp/guest/showcase'
+const unimpShowcaseFiles = [
+  `${unimpShowcaseRoot}/App.vue`,
+  `${unimpShowcaseRoot}/main.ts`,
+  `${unimpShowcaseRoot}/vite.config.ts`,
+  `${unimpShowcaseRoot}/pages.json`,
+  `${unimpShowcaseRoot}/manifest.json`,
+  `${unimpShowcaseRoot}/sdk-state.ts`,
+  `${unimpShowcaseRoot}/pages/user/user.vue`,
+  `${unimpShowcaseRoot}/pages/custom/custom.vue`,
+  `${unimpShowcaseRoot}/pages/form/form.vue`,
+  `${unimpShowcaseRoot}/pages/bridge/bridge.vue`,
+  `${unimpShowcaseRoot}/pages/sub/sub.vue`,
+  `${unimpShowcaseRoot}/pages/comp/comp.vue`,
+  `${unimpShowcaseRoot}/components/gio-action-card/gio-action-card.vue`,
+]
+for (const file of unimpShowcaseFiles) {
+  if (!existsSync(resolve(root, file))) throw new Error(`missing UniMP showcase file: ${file}`)
+}
+const unimpMain = readFileSync(resolve(root, `${unimpShowcaseRoot}/main.ts`), 'utf8')
+if (!unimpMain.includes("@/uni_modules/gio-uniapp-autotracker/index.js") || !unimpMain.includes("name: 'gioHybridAdapter'") || !unimpMain.includes("runtime: 'unimp'")) {
+  throw new Error('UniMP showcase main.ts must use runtime: unimp and register gioHybridAdapter')
+}
+for (const file of unimpShowcaseFiles.filter((file) => file.endsWith('.vue') && !file.endsWith('/App.vue'))) {
+  const source = readFileSync(resolve(root, file), 'utf8')
+  const warnings = transformAutoTrackSfc(source, undefined, { references: true }).warnings.map(warning => warning.code).join(', ')
+  if (warnings !== '') throw new Error(`UniMP showcase must compile without warnings: ${file}: ${warnings}`)
+}
+const unimpPages = JSON.parse(readFileSync(resolve(root, `${unimpShowcaseRoot}/pages.json`), 'utf8')) as Readonly<{ pages?: readonly { path?: unknown }[] }>
+for (const route of ['user', 'custom', 'form', 'bridge', 'sub', 'comp']) {
+  if (!unimpPages.pages?.some((page) => page.path === `pages/${route}/${route}`)) {
+    throw new Error(`UniMP showcase pages.json is missing ${route}`)
+  }
+}
 
 console.log('demo showcase structure is valid')
