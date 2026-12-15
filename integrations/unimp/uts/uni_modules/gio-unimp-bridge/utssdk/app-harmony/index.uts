@@ -14,7 +14,7 @@ export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions:
       const key = keys[i]
       const allowed = record[key]
       if (typeof allowed === 'boolean') {
-        nativePermissions.set(key, allowed)
+        nativePermissions.set(key, allowed as boolean)
       }
     }
     GrowingUniAppPlugin.configure(nativePermissions)
