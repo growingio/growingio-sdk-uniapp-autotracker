@@ -35,13 +35,12 @@ describe('mini shared identity recovery record boundaries', () => {
     ['invalid field encoding', JSON.stringify({ ...record, after: { ...after, userKey: '\ud800' } })],
     ['oversized field', JSON.stringify({ ...record, before: { ...before, userId: 'x'.repeat(1001) } })],
     ['missing after device', JSON.stringify({ ...record, after: { ...after, deviceId: null } })],
-  ])('does not release or alter an identity with %s in its recovery record', (_, serialized) => {
+  ])('discards a corrupt recovery record (%s) while keeping shared identity intact', (_, serialized) => {
     const f = fixture()
     f.values.set(recoveryKey, serialized)
-    expect(() => f.create().hydrate(() => 'unused')).toThrow('invalid_shared_identity_recovery')
+    expect(f.create().hydrate(() => 'unused').identity).toEqual(before)
     expect(Object.fromEntries(f.values)).toEqual({
       _growing_uid_: 'device-A', _growing_userId_: 'user-A', _growing_userKey_: 'key-A', _growing_gioId_: 'user-A',
-      [recoveryKey]: serialized,
     })
   })
 
@@ -104,7 +103,7 @@ describe('mini shared identity recovery record boundaries', () => {
     expect(f.values.get('_growing_userId_')).toBe('user-A')
   })
 
-  it('keeps a newer external value intact if it appears during the final rollback write', () => {
+  it('keeps a newer external value intact and clears the stale recovery record if it appears during the final rollback write', () => {
     const f = fixture()
     f.values.set('_growing_uid_', 'device-B')
     f.values.set(recoveryKey, JSON.stringify({ ...record, after: { ...after, deviceId: 'device-B' } }))
@@ -112,12 +111,12 @@ describe('mini shared identity recovery record boundaries', () => {
       if (key === '_growing_uid_' && value === 'device-A') f.values.set('_growing_userKey_', 'external-key')
       return undefined
     })
-    expect(() => f.create().hydrate(() => 'unused')).toThrow('shared_identity_recovery_conflict')
+    expect(f.create().hydrate(() => 'unused').identity).toEqual({ ...before, userKey: 'external-key' })
     expect(f.values.get('_growing_userKey_')).toBe('external-key')
-    expect(f.values.has(recoveryKey)).toBe(true)
+    expect(f.values.has(recoveryKey)).toBe(false)
   })
 
-  it('rejects a login if another writer changes the device before its complete-state check', () => {
+  it('rejects a login if another writer changes the device before its complete-state check and self-heals on restart', () => {
     const f = fixture()
     const identity = f.create()
     f.write((key, value) => {
@@ -127,8 +126,8 @@ describe('mini shared identity recovery record boundaries', () => {
     expect(identity.persist(identity.current(), after)).toBe(false)
     expect(f.values.get('_growing_uid_')).toBe('external-device')
     expect(f.values.get('_growing_userId_')).toBe('user-B')
-    expect(f.values.has(recoveryKey)).toBe(true)
-    expect(() => f.create().hydrate(() => 'unused')).toThrow('shared_identity_recovery_conflict')
+    expect(f.values.has(recoveryKey)).toBe(false)
+    expect(f.create().hydrate(() => 'unused').identity).toMatchObject({ deviceId: 'external-device', userId: 'user-B' })
   })
 
   it('does not recover using a record replaced by another writer', () => {

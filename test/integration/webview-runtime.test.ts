@@ -312,4 +312,23 @@ describe('H5 WebView runtime', () => {
     const resumed = JSON.parse(page.values.get('gdp_embedded_new_device')!)
     expect(resumed.value.expiresAt).toBeGreaterThan(renewed.value.expiresAt)
   })
+
+  it.each([false, true])('resumes embedded keepAlive after pagehide exceeds sessionExpires (strict=%s)', async strict => {
+    const mini = await miniSender()
+    const page = webPage(`/offers?${mini.tracker.getGioInfo()!}`, new Map(), 'miniProgram')
+    vi.spyOn(page.browser, 'fetch').mockImplementation(() => new Promise<Response>(() => undefined))
+    await boot(page, { appId: mini.appId, sessionExpires: 1 / 60, embeddedAdapter: { strict } })
+    const initial = JSON.parse(page.values.get('gdp_embedded_new_device')!)
+
+    page.browser.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(2000)
+    page.browser.dispatchEvent(new Event('pageshow'))
+    await vi.advanceTimersByTimeAsync(801)
+
+    const resumed = JSON.parse(page.values.get('gdp_embedded_new_device')!)
+    expect(resumed.value.expiresAt).toBeGreaterThan(initial.value.expiresAt + 2000)
+    if (!strict) {
+      expect(JSON.parse(page.values.get('account_gdp_session_id')!).expiredAt).toBe(resumed.value.expiresAt)
+    }
+  })
 })

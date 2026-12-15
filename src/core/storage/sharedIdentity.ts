@@ -131,7 +131,11 @@ export class SharedIdentityPersistence {
       if (value.version !== 1 || keys === undefined || keys === null || fields.some(field => keys[field] !== this.keys[field])
         || !validValues(value.before) || !validValues(value.after) || !value.after.deviceId) throw new Error()
       return { version: 1, keys: this.keys, before: value.before, after: value.after }
-    } catch { throw new Error('invalid_shared_identity_recovery') }
+    } catch {
+      if (this.storage.remove(this.recoveryKey).kind !== 'ok') throw new Error('shared_identity_recovery_write_failed')
+      globalThis.console?.warn('[GrowingIO]: discarded corrupt shared identity recovery record')
+      return null
+    }
   }
 
   private ownsRecovery(record: IdentityRecovery): boolean {
@@ -147,18 +151,31 @@ export class SharedIdentityPersistence {
   private recover(record: IdentityRecovery): IdentityValues {
     let values = this.readValues()
     if (!this.sameValues(values, record.after)) {
+      let externalConflict = false
       for (const field of [...fields].reverse()) {
         values = this.readValues()
-        if (!this.ownsRecovery(record) || fields.some(key => values[key] !== record.before[key] && values[key] !== record.after[key])) {
-          throw new Error('shared_identity_recovery_conflict')
+        if (!this.ownsRecovery(record)) throw new Error('shared_identity_recovery_conflict')
+        if (fields.some(key => values[key] !== record.before[key] && values[key] !== record.after[key])) {
+          externalConflict = true
+          break
         }
         if (values[field] === record.before[field]) continue
         const before = record.before[field]
         const result = before === null ? this.storage.remove(this.keys[field]) : this.storage.write(this.keys[field], before)
         if (result.kind !== 'ok' || !this.matches(this.keys[field], before)) throw new Error('shared_identity_recovery_write_failed')
       }
-      values = this.readValues()
-      if (!this.sameValues(values, record.before)) throw new Error('shared_identity_recovery_conflict')
+      if (!externalConflict) {
+        values = this.readValues()
+        if (!this.sameValues(values, record.before)) {
+          if (!this.ownsRecovery(record)) throw new Error('shared_identity_recovery_conflict')
+          externalConflict = true
+        }
+      }
+      if (externalConflict) {
+        this.finishRecovery(record)
+        globalThis.console?.warn('[GrowingIO]: discarded stale shared identity recovery record after external update')
+        return values
+      }
     }
     this.finishRecovery(record)
     return values

@@ -75,10 +75,6 @@ function webState(browser: Window, config: ResolvedGioConfig, isCollecting: () =
     pageHidden = true
     stopKeepAlive()
   }
-  const onPageShow = (): void => {
-    pageHidden = false
-    scheduleKeepAlive()
-  }
   let watchingPage = false
   const synchronized = (): true => {
     if (embedded !== null) {
@@ -92,41 +88,58 @@ function webState(browser: Window, config: ResolvedGioConfig, isCollecting: () =
     }
     return true
   }
+  const synchronizeEmbeddedSession = (): boolean => {
+    if (embedded === null || embedded.routingOnly) return true
+    if (!embedded.strict && !embedded.ownsSession()) return false
+    if (!sessionId || embedded.strict) return synchronized()
+    const previous = stringRecord(storage.read(sessionKey))
+    if (previous.kind === 'corrupt' || previous.kind === 'unavailable') return false
+    const changed = previous.kind !== 'value' || previous.value !== sessionId
+    if (!changed) {
+      const saved = storage.write(sessionKey, sessionId, { expiresAt: Date.now() + timeout }).kind === 'ok'
+      if (saved) synchronized()
+      return saved
+    }
+    const sent = stringRecord(storage.read(sentKey))
+    if (sent.kind === 'corrupt' || sent.kind === 'unavailable') return false
+    if (storage.write(sentKey, '').kind !== 'ok') return false
+    if (storage.write(sessionKey, sessionId, { expiresAt: Date.now() + timeout }).kind === 'ok') {
+      return synchronized()
+    }
+    const latest = storage.read(sentKey)
+    if (latest.kind === 'value' && latest.value === '') {
+      if (sent.kind === 'value') storage.write(sentKey, sent.value)
+      else storage.remove(sentKey)
+    }
+    return false
+  }
+  const resumeEmbeddedSession = (): void => {
+    if (pageHidden || !watchingPage || !activeCollecting()) return
+    synchronizeEmbeddedSession()
+  }
+  const onPageShow = (): void => {
+    pageHidden = false
+    resumeEmbeddedSession()
+  }
   return {
     identity,
     embedded,
     currentTitle: () => pageTitle?.() ?? browser.document.title,
     setCollecting(collecting: boolean) {
       if (!collecting) stopKeepAlive()
-      else if (watchingPage) scheduleKeepAlive()
+      else resumeEmbeddedSession()
     },
-    synchronizeEmbeddedSession() {
-      if (embedded === null || embedded.routingOnly) return true
-      if (!embedded.strict && !embedded.ownsSession()) return false
-      if (!sessionId || embedded.strict) return synchronized()
-      const previous = stringRecord(storage.read(sessionKey))
-      if (previous.kind === 'corrupt' || previous.kind === 'unavailable') return false
-      const changed = previous.kind !== 'value' || previous.value !== sessionId
-      if (!changed) {
-        const saved = storage.write(sessionKey, sessionId, { expiresAt: Date.now() + timeout }).kind === 'ok'
-        if (saved) synchronized()
-        return saved
-      }
-      const sent = stringRecord(storage.read(sentKey))
-      if (sent.kind === 'corrupt' || sent.kind === 'unavailable') return false
-      if (storage.write(sentKey, '').kind !== 'ok') return false
-      if (storage.write(sessionKey, sessionId, { expiresAt: Date.now() + timeout }).kind === 'ok') {
-        return synchronized()
-      }
-      const latest = storage.read(sentKey)
-      if (latest.kind === 'value' && latest.value === '') {
-        if (sent.kind === 'value') storage.write(sentKey, sent.value)
-        else storage.remove(sentKey)
-      }
-      return false
-    },
+    synchronizeEmbeddedSession,
     renewEmbeddedSession,
   }
+}
+
+const WEB_KEEPALIVE_MAX_BYTES = 60 * 1024
+
+function supportsKeepAlive(body: string): boolean {
+  return typeof TextEncoder === 'function'
+    ? new TextEncoder().encode(body).byteLength <= WEB_KEEPALIVE_MAX_BYTES
+    : body.length <= 20_000
 }
 
 /** Web's uncompressed collector request uses a CORS-safelisted content type. */
@@ -138,6 +151,7 @@ function webTransport(browser: Window): TransportPort {
         method: request.method,
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
         body: request.body,
+        keepalive: supportsKeepAlive(request.body),
         signal: controller.signal,
       }).then(response => done({ kind: 'success', status: response.status }), () => done({ kind: 'network' }))
       return { abort: () => controller.abort() }

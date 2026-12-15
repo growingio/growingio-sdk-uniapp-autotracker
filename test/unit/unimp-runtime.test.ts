@@ -156,6 +156,21 @@ describe('UniMP stateless runtime', () => {
     expect(f.bridge.events.map(event => event.eventType)).toEqual(['PAGE', 'CUSTOM'])
   })
 
+  it('forwards setUserId and clearUserId to the native host even when dataCollect is false unless penetrateHybrid is false', () => {
+    const f = hybridFixture({}, { dataCollect: false, idMapping: true })
+    expect(f.runtime.setUserId('user-1', 'phone')).toBe(true)
+    expect(f.runtime.clearUserId()).toBe(true)
+    expect(f.bridge.messages).toEqual([
+      { messageType: 'setNativeUserIdAndUserKey', data: '{"userId":"user-1","userKey":"phone"}' },
+      { messageType: 'clearNativeUserId', data: '' },
+    ])
+
+    const isolated = hybridFixture({ penetrateHybrid: false }, { dataCollect: false, idMapping: true })
+    expect(isolated.runtime.setUserId('user-1', 'phone')).toBe(false)
+    expect(isolated.runtime.clearUserId()).toBe(false)
+    expect(isolated.bridge.messages).toHaveLength(0)
+  })
+
   it('gates PAGE/CUSTOM/VIEW_CLICK/VIEW_CHANGE by foreground and dataCollect, and replays PAGE once on dataCollect recovery', () => {
     const f = hybridFixture({}, { dataCollect: false })
     // Background & dataCollect: false

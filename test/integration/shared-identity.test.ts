@@ -308,13 +308,26 @@ describe('mini-program shared identity recovery', () => {
     expect(f.tracker.queuedEvents().at(-1)).toMatchObject({ userId: 'confirmed-user', userKey: 'confirmed-key' })
   })
 
-  it.each(['corrupt', 'unavailable'] as const)('keeps shared fields intact when the recovery record is %s', async failure => {
+  it('discards a corrupt recovery record while keeping shared fields intact', async () => {
     const f = miniHost('mp-alipay')
     f.values.set('_growing_uid_', 'existing-device')
     f.values.set('_growing_userId_', 'existing-user')
     f.values.set('_growing_userKey_', 'existing-key')
-    if (failure === 'corrupt') f.values.set(primaryRecoveryKey, '{broken')
-    else f.host.getStorageSync.mockImplementation(key => {
+    f.values.set(primaryRecoveryKey, '{broken')
+    f.init({ idMapping: true })
+    expect(await f.tracker.whenReady()).toBe(true)
+    expect(f.values.has(primaryRecoveryKey)).toBe(false)
+    expect(f.values.get('_growing_uid_')).toBe('existing-device')
+    expect(f.values.get('_growing_userId_')).toBe('existing-user')
+    expect(f.values.get('_growing_userKey_')).toBe('existing-key')
+  })
+
+  it('keeps shared fields intact when the recovery record is unavailable', async () => {
+    const f = miniHost('mp-alipay')
+    f.values.set('_growing_uid_', 'existing-device')
+    f.values.set('_growing_userId_', 'existing-user')
+    f.values.set('_growing_userKey_', 'existing-key')
+    f.host.getStorageSync.mockImplementation(key => {
       if (key === primaryRecoveryKey) throw new Error('record unavailable')
       return f.values.get(key)
     })
@@ -323,13 +336,12 @@ describe('mini-program shared identity recovery', () => {
     expect(f.values.get('_growing_uid_')).toBe('existing-device')
     expect(f.values.get('_growing_userId_')).toBe('existing-user')
     expect(f.sent).toEqual([])
-    f.values.delete(primaryRecoveryKey)
     f.host.getStorageSync.mockImplementation(key => f.values.get(key))
     f.init({ idMapping: true })
     expect(await f.tracker.whenReady()).toBe(true)
   })
 
-  it('does not roll back a newer external login outside the saved before and after states', async () => {
+  it('does not roll back a newer external login outside the saved before and after states and self-heals on restart', async () => {
     const f = miniHost('mp-weixin')
     f.init({ idMapping: true })
     await f.tracker.whenReady()
@@ -344,18 +356,14 @@ describe('mini-program shared identity recovery', () => {
     f.values.set('_growing_gioId_', 'external-user')
     f.host.setStorageSync.mockImplementation((key, value) => { f.values.set(key, value) })
     const restarted = f.create()
-    const init = () => restarted.init({ accountId: 'account', dataSourceId: 'source', appId: f.appId, idMapping: true })
-    init()
-    expect(await restarted.whenReady()).toBe(false)
+    restarted.init({ accountId: 'account', dataSourceId: 'source', appId: f.appId, idMapping: true })
+    expect(await restarted.whenReady()).toBe(true)
+    expect(f.values.has(primaryRecoveryKey)).toBe(false)
     expect(f.values.get('_growing_userId_')).toBe('external-user')
     expect(f.values.get('_growing_userKey_')).toBe('external-key')
     expect(f.values.get('_growing_gioId_')).toBe('external-user')
-    expect(f.sent).toEqual([])
-    f.values.set('_growing_userId_', 'user-A')
-    f.values.set('_growing_userKey_', 'key-A')
-    f.values.set('_growing_gioId_', 'user-A')
-    init()
-    expect(await restarted.whenReady()).toBe(true)
+    showTracker(restarted)
+    expect(restarted.queuedEvents()[0]).toMatchObject({ userId: 'external-user', userKey: 'external-key' })
   })
 
   it.each([
