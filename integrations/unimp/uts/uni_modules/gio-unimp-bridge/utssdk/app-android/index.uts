@@ -9,21 +9,20 @@ export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions:
       return
     }
     const nativePermissions = new HashMap<string, boolean>()
-    for (const key in permissions) {
-      const allowed = permissions[key]
+    permissions.toMap().forEach((allowed, key) => {
       if (typeof allowed == 'boolean') {
-        nativePermissions.put(key, allowed)
+        nativePermissions.put(key, allowed as boolean)
       }
-    }
+    })
     GrowingUniAppPlugin.configure(nativePermissions)
   } catch (_err) {
     // 透传层异常兜底，避免阻塞宿主线程
   }
 }
 
-export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string, event: string, data: any): void {
+export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string | null, event: string | null, data: any | null): void {
   try {
-    if (appId.length == 0 || event.length == 0 || data == null) {
+    if (appId == null || appId.length == 0 || event == null || event.length == 0 || data == null) {
       return
     }
     GrowingUniAppPlugin.onUniMPEvent(appId, event, data)

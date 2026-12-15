@@ -8,22 +8,21 @@ export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions:
       GrowingUniAppPlugin.sharedInstance().configure(withPermissions = null)
       return
     }
-    const nativePermissions = new Map<string, NSNumber>()
-    for (const key in permissions) {
-      const allowed = permissions[key]
+    let nativePermissions = new Dictionary<string, NSNumber>()
+    permissions.toMap().forEach((allowed, key) => {
       if (typeof allowed == 'boolean') {
-        nativePermissions.set(key, new NSNumber(value = allowed))
+        nativePermissions[key] = new NSNumber(value = allowed as boolean)
       }
-    }
+    })
     GrowingUniAppPlugin.sharedInstance().configure(withPermissions = nativePermissions)
   } catch (_err) {
     // 透传层异常兜底，避免阻塞宿主线程
   }
 }
 
-export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string, event: string, data: any): void {
+export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string | null, event: string | null, data: any | null): void {
   try {
-    if (appId.length == 0 || event.length == 0 || data == null) {
+    if (appId == null || appId.length == 0 || event == null || event.length == 0 || data == null) {
       return
     }
     GrowingUniAppPlugin.sharedInstance().onUniMPEvent(appId, event = event, data = data)

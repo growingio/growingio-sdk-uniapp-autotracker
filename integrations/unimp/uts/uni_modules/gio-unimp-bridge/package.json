@@ -8,8 +8,7 @@
     "uni-app",
     "UniMP",
     "UTS",
-    "analytics",
-    "埋点"
+    "analytics"
   ],
   "repository": "https://github.com/growingio/growingio-sdk-uniapp-autotracker",
   "license": "Apache-2.0",

@@ -1,4 +1,4 @@
-export type UniMPBridgePermissions = Record<string, boolean>
+export type UniMPBridgePermissions = UTSJSONObject
 
 export type ConfigureUniMPBridge = (permissions: UniMPBridgePermissions | null) => void
-export type DispatchUniMPEvent = (appId: string, event: string, data: any) => void
+export type DispatchUniMPEvent = (appId: string | null, event: string | null, data: any | null) => void

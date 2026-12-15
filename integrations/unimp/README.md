@@ -144,18 +144,22 @@ export function createApp() {
 integrations/unimp/uts/uni_modules/gio-unimp-bridge/
 ├── package.json
 └── utssdk/
-    ├── interface.uts            # UniMPBridgePermissions / ConfigureUniMPBridge / DispatchUniMPEvent
-    ├── app-android/index.uts    # 转发至 com.growingio.android.uniapp.GrowingUniAppPlugin
-    ├── app-ios/index.uts        # 转发至 GrowingUniAppPlugin.sharedInstance()
-    └── app-harmony/index.uts    # 转发至 @growingio/analytics GrowingUniAppPlugin
+    ├── interface.uts               # UniMPBridgePermissions / ConfigureUniMPBridge / DispatchUniMPEvent
+    ├── app-android/
+    │   ├── config.json             # 声明 com.growingio.android:uniapp 原生依赖（按需与宿主版本对齐）
+    │   └── index.uts               # 转发至 com.growingio.android.uniapp.GrowingUniAppPlugin
+    ├── app-ios/
+    │   ├── config.json             # 声明 GrowingAnalytics/UniApp CocoaPods 依赖（按需与宿主版本对齐）
+    │   └── index.uts               # 转发至 GrowingUniAppPlugin.sharedInstance()
+    └── app-harmony/index.uts       # 转发至 @growingio/analytics GrowingUniAppPlugin
 ```
 
-该插件仅为极薄透传层，**不重复实现**白名单校验、事件解析或身份权限判断，全部逻辑统一由三端原生 `GrowingUniAppPlugin` 执行；且不硬编码原生 SDK 版本号、不依赖各端 H5 Hybrid 模块。
+该插件仅为极薄透传层，**不重复实现**白名单校验、事件解析或身份权限判断，全部逻辑统一由三端原生 `GrowingUniAppPlugin` 执行，且不依赖各端 H5 Hybrid 模块。Android / iOS 的 `config.json` 已声明最小原生模块依赖，接入时请按需调整版本号以与宿主工程的 GrowingIO 原生 SDK 保持一致。
 
 ### 2. 宿主工程集成步骤
 
 1. 将 [`uts/uni_modules/gio-unimp-bridge/`](./uts/uni_modules/gio-unimp-bridge/) 复制到 uni-app 宿主工程的 `uni_modules/gio-unimp-bridge/` 目录。
-2. 确保宿主原生工程已按上文「原生移动端宿主接入」分别集成对应平台的原生模块：
+2. 确保宿主原生工程已按上文「原生移动端宿主接入」分别集成对应平台的原生模块，并保持 `utssdk/app-android/config.json`、`utssdk/app-ios/config.json` 中的版本与宿主工程一致：
    - Android：`com.growingio.android:uniapp`（预编译 AAR 宿主按需在初始化配置中注册 `UniAppLibraryGioModule`）
    - iOS：SPM `GrowingModule_UniApp` 或 CocoaPods `GrowingAnalytics/UniApp`
    - HarmonyOS：`@growingio/analytics`
@@ -179,5 +183,5 @@ integrations/unimp/uts/uni_modules/gio-unimp-bridge/
 
 | 方法 | 签名 | 说明 |
 | --- | --- | --- |
-| `configureUniMPBridge` | `(permissions: Record<string, boolean> \| null) => void` | 配置允许接入的 UniMP `appId` 及其身份写入权限；传入 `null` 清空对应端的白名单。 |
-| `dispatchUniMPEvent` | `(appId: string, event: string, data: any) => void` | 透传 UniMP 事件至原生 `GrowingUniAppPlugin.onUniMPEvent`；当 `appId` 为空、`event` 为空或 `data` 为 `null`/`undefined` 时安全返回，不抛未捕获异常。 |
+| `configureUniMPBridge` | `(permissions: UTSJSONObject \| null) => void` | 配置允许接入的 UniMP `appId` 及其身份写入权限；传入 `null` 清空对应端的白名单。 |
+| `dispatchUniMPEvent` | `(appId: string \| null, event: string \| null, data: any \| null) => void` | 透传 UniMP 事件至原生 `GrowingUniAppPlugin.onUniMPEvent`；当 `appId` 为空、`event` 为空或 `data` 为 `null`/`undefined` 时安全返回，不抛未捕获异常。 |

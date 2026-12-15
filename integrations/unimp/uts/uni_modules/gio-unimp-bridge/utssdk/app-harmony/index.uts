@@ -8,10 +8,11 @@ export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions:
       return
     }
     const nativePermissions = new Map<string, boolean>()
-    const keys = Object.keys(permissions)
+    const record = permissions as Record<string, Object>
+    const keys = Object.keys(record)
     for (let i = 0; i < keys.length; i++) {
       const key = keys[i]
-      const allowed = permissions[key]
+      const allowed = record[key]
       if (typeof allowed === 'boolean') {
         nativePermissions.set(key, allowed)
       }
@@ -22,7 +23,7 @@ export const configureUniMPBridge: ConfigureUniMPBridge = function (permissions:
   }
 }
 
-export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string, event: string, data: any): void {
+export const dispatchUniMPEvent: DispatchUniMPEvent = function (appId: string | null, event: string | null, data: any | null): void {
   try {
     if (typeof appId !== 'string' || appId.length === 0 || typeof event !== 'string' || event.length === 0 || data == null) {
       return
