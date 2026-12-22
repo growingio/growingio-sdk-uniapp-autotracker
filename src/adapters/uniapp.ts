@@ -4,6 +4,7 @@ import type { AutoTrackCall } from '../plugins/gioEventAutoTracking/contract.js'
 import type { MiniProgramTarget } from '../types/index.js'
 import { readHostRecord } from '../platform/resolve.js'
 import { wireBytes } from '../plugins/gioHybridAdapter/contract.js'
+import { asRecord as record } from '../utils/tools.js'
 
 type LifecycleTarget = AppLifecycleTarget & PageLifecycleTarget
 type PageBridge = ReturnType<typeof createPageLifecycleBridge>
@@ -13,13 +14,6 @@ export type UniAppVueApp = Readonly<{
   /** 将 SDK 生命周期转发器安装到全局 Vue mixin。 */
   mixin: (options: Readonly<Record<string, unknown>>) => void
 }>
-
-/** 读取宿主对象的受限记录视图，过滤空值、数组和标量。 */
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null
-}
 
 /** 抖音原生入口使用 refererInfo；其他目标只读取自己的标准字段。 */
 function entryReferrer(source: Record<string, unknown> | null, target?: MiniProgramTarget): Record<string, unknown> | null {
@@ -99,8 +93,9 @@ export function installUniAppLifecycle(app: UniAppVueApp, target: LifecycleTarge
   const isApp = (instance: VueInstance) => {
     const mpType = instance.$mpType ?? record(instance.$options)?.mpType
     if (options.miniprogram !== undefined || unimp) return mpType === 'app'
-    // App 端显式声明类型时只认 app；页面即使读不到路由也不能被当成 App 前后台。未声明类型的旧宿主保留原判断。
-    return mpType === undefined ? !isPage(instance) : mpType === 'app'
+    // App 端显式声明类型时只认 app；页面即使读不到路由也不能被当成 App 前后台。
+    // 未声明类型的旧宿主保留原判断，同时排除拥有独立 $root 的 Vue 3 子组件实例。
+    return mpType === undefined ? (instance.$root === undefined || instance.$root === instance) && !isPage(instance) : mpType === 'app'
   }
   const entry = (value: unknown, launching: boolean): AppEntrySnapshot => {
     if (unimp) return unimpEntrySnapshot(value)

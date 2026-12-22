@@ -1,4 +1,5 @@
 import { buildAppEvent, type ProtocolEvent } from './dataStore/protocol.js'
+import { utf8ByteLength } from '../utils/tools.js'
 
 // 非持久化内存队列的总量预算；App 积压由有效期和宿主存储容量约束。
 export const MAX_QUEUE_ITEMS = 200
@@ -60,24 +61,6 @@ type QueueSnapshotNode = Readonly<{ entry: QueueEntry; json: string; previous: Q
 /** 拼接内部生成的条目包装；事件已经是独立 JSON，不能再次执行业务序列化逻辑。 */
 function encodeEntry(entry: QueueEntry, eventJson: string): string {
   return `{"requestId":${JSON.stringify(entry.requestId)},"event":${eventJson},"retryCount":${entry.retryCount}}`
-}
-
-/** 计算序列化事件的 UTF-8 占用，供单事件、批次和持久化限额判断。 */
-function utf8ByteLength(value: string): number {
-  let size = 0
-  for (let index = 0; index < value.length; index += 1) {
-    const unit = value.charCodeAt(index)
-    if (unit <= 0x7f) size += 1
-    else if (unit <= 0x7ff) size += 2
-    else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < value.length) {
-      const next = value.charCodeAt(index + 1)
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        size += 4
-        index += 1
-      } else size += 3
-    } else size += 3
-  }
-  return size
 }
 
 /** 安全序列化协议事件，无法生成 JSON 字符串时返回 null。 */

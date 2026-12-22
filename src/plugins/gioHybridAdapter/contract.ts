@@ -1,4 +1,5 @@
 import { normalizeInitOptions } from '../../constants/config.js'
+import { utf8ByteLength } from '../../utils/tools.js'
 
 /** 客体与宿主约定使用的 UniMP 桥接事件名。 */
 export const UNIMP_BRIDGE_EVENT = '__gio_unimp_bridge__'
@@ -71,12 +72,7 @@ export function record(value: unknown): Record<string, unknown> | null {
 
 /** UTF-8 字节预算不依赖 TextEncoder / Buffer，支持传统 App JS 引擎。 */
 export function wireBytes(value: string): number {
-  let size = 0
-  for (const part of value) {
-    const point = part.codePointAt(0)!
-    size += point <= 0x7f ? 1 : point <= 0x7ff ? 2 : point <= 0xffff ? 3 : 4
-  }
-  return size
+  return utf8ByteLength(value)
 }
 
 /** 校验 gioHybridAdapter 插件选项结构与取值范围。 */

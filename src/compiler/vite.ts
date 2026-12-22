@@ -327,7 +327,14 @@ export function transformAutoTrackSfc(source: string, runtimeImport = npmRuntime
       })
       for (const entry of ast.program.body) {
         if (block === script && scriptSetup === null && entry.type === 'ExportDefaultDeclaration') {
-          const options = entry.declaration
+          const declaration = entry.declaration
+          const options = declaration.type === 'CallExpression'
+            && declaration.callee.type === 'Identifier'
+            && declaration.callee.name === 'defineComponent'
+            && declaration.arguments.length === 1
+            && declaration.arguments[0]?.type === 'ObjectExpression'
+            ? declaration.arguments[0]
+            : declaration
           if (options.type !== 'ObjectExpression' || options.properties.some((prop) => prop.type === 'SpreadElement' || prop.computed)) {
             unsafeOptions = true
           } else {
@@ -386,6 +393,7 @@ export function gioUniappAutoTrack(options?: string | UniAppAutoTrackViteOptions
     /** 只处理支持的 Vue 文件，透传采集边界告警并返回实际改写结果。 */
     transform(source, id) {
       if (typeof options !== 'string' && options?.enabled === false) return null
+      if (/(?:^|[\\/])node_modules(?:[\\/]|$)/.test(id)) return null
       if (id.endsWith('.nvue')) { this?.warn?.(`[gio-uniapp-autotrack] ${id}:0 .nvue_not_instrumented`); return null }
       if (!id.endsWith('.vue')) return null
       // App 固定开启 cacheHandlers；小程序由 _o 在渲染时接收单次读取的引用。

@@ -1,6 +1,7 @@
 import { EventComposer, EventSequence, EventDispatcher } from './dataStore/index.js'
-import { BootstrapBuffer, hydrateTrackerState, TrackerEventGate, type TrackerIntent, TrackerLifecycle, type DataCollectTransition } from './lifecycle.js'
-import type { GioInitOptions, ResolvedGioConfig } from '../constants/config.js'
+import { BootstrapBuffer, hydrateTrackerState, TrackerEventGate, type TrackerIntent, TrackerLifecycle } from './lifecycle.js'
+import { DEFAULT_SERVER_URL, type GioInitOptions, type ResolvedGioConfig } from '../constants/config.js'
+import { asRecord as record } from '../utils/tools.js'
 import { APP_QUEUE_PERSIST_DELAY_MS, IdentityPersistence, type DeviceIdFactory, MetaPersistence, QueuePersistence, SessionPersistence, storageKeys } from './storage/index.js'
 import { assignedDeviceId, updateIdentity, type Identity, LocationState, SessionManager, type SessionIdFactory } from './userStore.js'
 import type { SharedIdentityPersistence } from './storage/sharedIdentity.js'
@@ -67,7 +68,6 @@ type RuntimeState = Readonly<{
   pages: PageStore
   autoTrackProfile: AutoTrackCapabilityProfile | null
   uploader: Uploader | null
-  stopNetwork: (() => void) | null
   /** 合并网络刷新请求，可要求在当前查询后补一次新读取。 */
   refreshNetwork: (requireFresh?: boolean) => void
   /** 仅当前台存在明确断网的 App 缓存时保留一次网络恢复检查。 */
@@ -79,11 +79,6 @@ type RuntimeState = Readonly<{
   setWebCollecting: ((collecting: boolean) => void) | null
   synchronizePageTitle(pageShown?: boolean): void
 }>
-
-/** 将内部意图或探针识别为对象记录，拒绝空值与数组。 */
-function record(value: unknown): Readonly<Record<string, unknown>> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : null
-}
 
 /** 通过显式宿主端口协调运行时，不向核心暴露 uni 对象，使真实 App 和受控测试共用同一恢复路径。 */
 export class LocalTrackerRuntime {
@@ -133,6 +128,17 @@ export class LocalTrackerRuntime {
           : '[GrowingIO]：SDK初始化失败，初始化参数不合法!',
       )
       return false
+    }
+    const rawServerUrl = record(options)?.serverUrl
+    if (rawServerUrl !== undefined && rawServerUrl !== null && result.config.serverUrl === DEFAULT_SERVER_URL) {
+      const trimmed = typeof rawServerUrl === 'string' ? rawServerUrl.trim() : null
+      if (trimmed !== '') {
+        const normalized = trimmed === null ? '' : trimmed.replace(/\/$/, '').toLowerCase()
+        const defaultHost = DEFAULT_SERVER_URL.replace(/^https?:\/\//, '')
+        const isExplicitDefault = normalized === DEFAULT_SERVER_URL || normalized === `${DEFAULT_SERVER_URL}:443`
+          || normalized === defaultHost || normalized === `${defaultHost}:443`
+        if (!isExplicitDefault) this.log('warn', '[GrowingIO]: invalid serverUrl, falling back to default collector URL')
+      }
     }
     this.bootstrapFailed = false
     this.identityWriteBlocked = false
@@ -206,6 +212,7 @@ export class LocalTrackerRuntime {
     try {
       // 在 JSON 快照之前统一属性语义；关闭采集时不能读取业务属性。
       const attributes = Object.fromEntries(normalizeAttributes(properties).attributes)
+      if (kind === 'user-attributes' && Object.keys(attributes).length === 0) return false
       return this.gate.submit({ kind, payload: { eventName, properties: attributes } }, (intent) => this.emit(intent))
     } catch { return false }
   }
@@ -609,11 +616,11 @@ export class LocalTrackerRuntime {
         }
       })
     }
-    const stopNetwork = this.dependencies.network === undefined ? null : this.dependencies.network.subscribe(updateNetwork)
+    this.dependencies.network?.subscribe(updateNetwork)
     refreshNetwork()
     this.state = {
       identity, identityPersistence, sharedIdentity, sessionPersistence, metaPersistence, queuePersistence, queue, sequence, sessions, location,
-      app: appWithFlush, page, dispatcher, pages, uploader, stopNetwork, refreshNetwork, scheduleNetworkRecovery,
+      app: appWithFlush, page, dispatcher, pages, uploader, refreshNetwork, scheduleNetworkRecovery,
       platform: hydrated.state.systemContext.platform, domain: hydrated.state.systemContext.domain,
       newDevice: hydrated.state.identity.source === 'generated' || hydrated.state.identity.source === 'corrupt',
       nativeIdentifiers,
@@ -723,7 +730,7 @@ export class LocalTrackerRuntime {
         state.refreshNetwork(this.appShown)
         this.appShown = true
         this.foreground = true
-        if (this.firstDeviceSession === null) this.firstDeviceSession = state.sessions.current()?.sessionId ?? null
+        if (this.firstDeviceSession === null && this.collecting()) this.firstDeviceSession = state.sessions.current()?.sessionId ?? null
         if (this.pendingPageShow !== null) {
           const pending = this.pendingPageShow
           this.pendingPageShow = null
@@ -821,6 +828,7 @@ export class LocalTrackerRuntime {
     const state = this.state
     if (state === null) return
     state.app.onCollectionResumed()
+    if (this.firstDeviceSession === null) this.firstDeviceSession = state.sessions.current()?.sessionId ?? null
     state.page.replayCurrentPage()
     this.autoTrackDispatcher.reset()
     this.persistAfterEvent()

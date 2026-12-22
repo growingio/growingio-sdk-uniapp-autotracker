@@ -26,6 +26,10 @@ describe('installUniAppLifecycle', () => {
     const routeless = { $mpType: 'page', $page: {} }
     hooks.onShow.call(routeless, {})
     hooks.onHide.call(routeless)
+    const rootInstance = {}
+    const childComponent = { $root: rootInstance }
+    hooks.onShow.call(childComponent, {})
+    hooks.onHide.call(childComponent)
     expect(calls).toEqual([])
     const declaredApp = { $mpType: 'app' }
     hooks.onShow.call(declaredApp, { path: 'pages/home' })

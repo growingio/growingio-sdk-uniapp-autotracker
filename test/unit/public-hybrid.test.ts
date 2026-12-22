@@ -136,12 +136,14 @@ describe('public advanced and uniMP entry', () => {
   })
 
   it('retains registration after synchronous errors and rejects conflicts before creating any tracker', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     vi.stubGlobal('uni', {})
     const { gdp } = await import('../../index.js')
     const raw = gdp as (command: unknown, ...args: unknown[]) => unknown
     const uniVue = { mixin: vi.fn() }
     expect(raw('init', 'a', 's', { runtime: 'other', uniVue })).toBe(false)
     expect(gdp('init', 'a', 's', { runtime: 'unimp', appId: 'a', uniVue })).toBe(false)
+    expect(error).toHaveBeenCalled()
     expect(gdp('registerPlugins', [{ name: 'gioHybridAdapter' }])).toBe(true)
     for (const conflict of [
       { appId: '' },
