@@ -94,7 +94,7 @@ export function createApp() {
 | `keepAlive` | `number` | 否 | 小程序后台保活分钟数，0–1440，默认 5，允许小数 |
 | `sessionExpires` | `number` | 否 | 小程序额外活动超时，默认 -1 关闭；App 后台超时默认 0.5 分钟；有效正数不超过 360 |
 | `uploadInterval` | `number` | 否 | 小程序聚合间隔毫秒数，四舍五入后 0–3000，默认 1000；0 即时发送 |
-| `appVersion` | `string` | 否 | 应用/小程序版本；显式配置优先，小程序缺省读取账号中的版本，无法取得则省略 |
+| `appVersion` | `string` | 否 | 应用/小程序版本；显式配置优先，App 端缺省优先读取 `appWgtVersion` 并回退 `appVersion`，小程序缺省读取账号中的版本，无法取得则省略 |
 | `idMapping` | `boolean` | 否 | 是否启用身份映射 |
 | `debug` | `boolean` | 否 | 是否在控制台输出调试信息 |
 | `forceLogin` | `boolean` | 否 | 等待一次 `identify(deviceId)` 后再发送当前运行期事件，默认 false |

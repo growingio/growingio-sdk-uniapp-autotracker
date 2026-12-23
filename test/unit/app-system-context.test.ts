@@ -51,18 +51,20 @@ describe('AppSystemContextPort', () => {
   })
 
   it.each([
-    [' 1.0.0 ', '0.1.0', '0.0.9', '1.0.0'],
-    ['1.0.0', undefined, undefined, '1.0.0'],
-    [null, ' 0.1.0 ', '0.0.9', '0.1.0'],
-    [null, '   ', ' 0.0.9 ', '0.0.9'],
-    [null, 42, '0.0.9', '0.0.9'],
-    [null, undefined, undefined, ''],
-    [null, '   ', 42, ''],
-  ] as const)('按显式配置 %j、应用信息 %j、系统信息 %j 的顺序解析 appVersion', async (configured, appVersion, systemVersion, expected) => {
+    [' 1.0.0 ', '2.1.0', '0.1.0', '2.0.0', '0.0.9', '1.0.0'],
+    ['1.0.0', undefined, undefined, undefined, undefined, '1.0.0'],
+    [null, ' 2.1.0 ', '15.08', '2.0.0', '0.0.9', '2.1.0'],
+    [null, '   ', ' 0.1.0 ', '2.0.0', '0.0.9', '0.1.0'],
+    [null, undefined, '   ', ' 2.0.0 ', '0.0.9', '2.0.0'],
+    [null, 42, '   ', undefined, ' 0.0.9 ', '0.0.9'],
+    [null, undefined, 42, '   ', '0.0.9', '0.0.9'],
+    [null, undefined, undefined, undefined, undefined, ''],
+    [null, '   ', '   ', 42, 42, ''],
+  ] as const)('按显式配置 %j、应用 wgt %j / 壳 %j、系统 wgt %j / 壳 %j 的顺序解析 appVersion', async (configured, appWgtVersion, appVersion, systemWgtVersion, systemVersion, expected) => {
     const port = new AppSystemContextPort({
       getDeviceInfo: () => ({ platform: 'harmonyos' }),
-      getSystemInfoSync: () => ({ appVersion: systemVersion }),
-      getAppBaseInfo: () => ({ appVersion }),
+      getSystemInfoSync: () => ({ appWgtVersion: systemWgtVersion, appVersion: systemVersion }),
+      getAppBaseInfo: () => ({ appWgtVersion, appVersion }),
     }, 'sdk-version', configured)
     await expect(port.load()).resolves.toMatchObject({ appVersion: expected, sdkVersion: 'sdk-version' })
   })
