@@ -64,12 +64,12 @@ async function demo(route: string, initialNetwork = 'wifi', debug = false) {
   const dataCollectionState = reactive({ enabled: true })
   let probeCount = 0
   const dispatch = (probe: unknown, event: unknown) => { probeCount++; return dispatchAutoTrack(probe as AutoTrackCall, event) }
-  const source = readFileSync(resolve(import.meta.dirname, `../../demo/pages/${route}/${route}.vue`), 'utf8')
+  const source = readFileSync(resolve(import.meta.dirname, `../../demo/uniapp/pages/${route}/${route}.vue`), 'utf8')
   const modules: Record<string, unknown> = {
     '../../sdk-state': { dataCollectionState },
   }
   for (const name of ['auto-track-script-setup', 'auto-track-setup-alias', 'uni-link', 'auto-track-boundary-emit']) {
-    const componentSource = readFileSync(resolve(import.meta.dirname, `../../demo/components/${name}/${name}.vue`), 'utf8')
+    const componentSource = readFileSync(resolve(import.meta.dirname, `../../demo/uniapp/components/${name}/${name}.vue`), 'utf8')
     modules[`@/components/${name}/${name}.vue`] = { default: compileAutoTrackSfc(componentSource, dispatch, {}, true, [], app).component }
   }
   // uni-link 须挂载真实 navigator 并执行 emit，不能用原生标签替身跳过组件逻辑。

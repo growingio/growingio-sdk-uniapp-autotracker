@@ -1,0 +1,6 @@
+{
+  "name": "gio-unimp-showcase",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GrowingIO UniMP（uni 小程序）完整功能演示 Demo（参考微信小程序原生 Demo）"
+}

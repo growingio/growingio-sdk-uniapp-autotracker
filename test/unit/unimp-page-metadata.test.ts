@@ -1,9 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { PageStore, type PageSnapshot } from '../../src/core/dataStore/page.js'
-import { hybridFixture, hybridFlush } from '../support/unimp-host.js'
+import { hybridFixture } from '../support/unimp-host.js'
 
-beforeEach(() => vi.useFakeTimers())
-afterEach(() => vi.useRealTimers())
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value), 'utf8')
 const storeOf = (runtime: unknown) => Reflect.get(runtime as object, 'pages') as PageStore
 
@@ -13,23 +11,24 @@ describe('uniMP stored page metadata budget', () => {
     f.runtime.onPageLoad({ instanceId: 'next', route: 'pages/next', query: `q=${'x'.repeat(15000)}`, referralPage: null })
     expect(f.runtime.onPageTitleChanged('next', 't'.repeat(7000))).toBe(false)
     const snapshot = storeOf(f.runtime).snapshot('next')!
-    expect(snapshot.title).toBeNull(); expect(snapshot.query).toHaveLength(15002)
+    expect(snapshot.title).toBeNull()
+    expect(snapshot.query).toHaveLength(15002)
     expect(bytes(snapshot)).toBeLessThanOrEqual(16 * 1024)
     expect(f.runtime.onPageTitleChanged('missing', 'title')).toBe(false)
-    f.runtime.dispose()
   })
 
-  it('rejects oversized combined title updates for hidden pages while retaining the original metadata', async () => {
-    const f = hybridFixture(); await f.connect(false)
-    f.page('large', 'pages/large', `q=${'x'.repeat(15000)}`); await hybridFlush(); await f.accept()
+  it('rejects oversized combined title updates for hidden pages while retaining the original metadata', () => {
+    const f = hybridFixture()
+    f.show(false)
+    f.page('large', 'pages/large', `q=${'x'.repeat(15000)}`)
     f.runtime.onPageHide('large')
     expect(f.runtime.onPageTitleChanged('large', 't'.repeat(7000))).toBe(false)
     const snapshot = storeOf(f.runtime).snapshot('large')!
-    expect(snapshot.title).toBe('Home'); expect(snapshot.query).toHaveLength(15002)
+    expect(snapshot.title).toBe('Home')
+    expect(snapshot.query).toHaveLength(15002)
     expect(bytes(snapshot)).toBeLessThanOrEqual(16 * 1024)
-    f.runtime.onPageShow('large', null); await hybridFlush(); await f.accept()
-    expect(f.native.events.at(-1)?.query).toHaveLength(15002)
-    f.runtime.dispose()
+    f.runtime.onPageShow('large', null)
+    expect(f.bridge.events.at(-1)?.query).toHaveLength(15002)
   })
 
   it('bounds the stored snapshot after onLoad adds an entry source', () => {
@@ -41,7 +40,6 @@ describe('uniMP stored page metadata budget', () => {
     expect(bytes(snapshot)).toBeLessThanOrEqual(16 * 1024)
     expect(f.runtime.onPageShow('home', 't'.repeat(5000))).toBe(true)
     expect(storeOf(f.runtime).snapshot('home')).toMatchObject({ query: '', title: null, referralPage: null })
-    f.runtime.dispose()
   })
 
   it('writes the bounded result back after automatic previous-page source is recomputed at onShow', () => {
@@ -57,22 +55,22 @@ describe('uniMP stored page metadata budget', () => {
     const shown = storeOf(f.runtime).snapshot('next')!
     expect(shown).toMatchObject({ route: 'pages/next', query: '', title: null, referralPage: null })
     expect(bytes(shown)).toBeLessThanOrEqual(16 * 1024)
-    f.runtime.dispose()
   })
 
-  it('unloads a page when its required path itself exceeds the budget and rejects association to the previous page', async () => {
-    const f = hybridFixture(); await f.connect(); await f.accept()
+  it('unloads a page when its required path itself exceeds the budget and rejects association to the previous page', () => {
+    const f = hybridFixture()
+    f.show()
     expect(f.runtime.onPageLoad({ instanceId: 'invalid', route: '中'.repeat(6000), query: '', referralPage: null })).toBe(false)
     expect(storeOf(f.runtime).snapshot('invalid')).toBeNull()
     expect(f.runtime.onPageShow('invalid', null)).toBe(false)
     const read = vi.fn(() => 'secret')
     expect(f.runtime.track('invalid_page', Object.defineProperty({}, 'secret', { enumerable: true, get: read }))).toBe(false)
     expect(read).not.toHaveBeenCalled()
-    f.runtime.dispose()
   })
 
-  it('rechecks required metadata when the shown timestamp grows across the exact boundary', async () => {
-    const f = hybridFixture(); await f.connect(false)
+  it('rechecks required metadata when the shown timestamp grows across the exact boundary', () => {
+    const f = hybridFixture()
+    f.show(false)
     f.runtime.onPageLoad({ instanceId: 'probe', route: 'x', query: '', referralPage: null })
     const overhead = bytes(storeOf(f.runtime).snapshot('probe')) - 1
     f.runtime.onPageUnload('probe')
@@ -82,7 +80,17 @@ describe('uniMP stored page metadata budget', () => {
     f.setWall(1_000_000_000_000_000)
     expect(f.runtime.onPageShow('tight', null)).toBe(false)
     expect(storeOf(f.runtime).snapshot('tight')).toBeNull()
-    f.runtime.dispose()
+  })
+
+  it('bounds loaded page entries and permits capacity reuse after unload', () => {
+    const f = hybridFixture()
+    for (let n = 0; n < 50; n++) {
+      expect(f.runtime.onPageLoad({ instanceId: `page${n}`, route: `pages/p${n}`, query: '', referralPage: null })).toBe(true)
+    }
+    expect(f.runtime.onPageLoad({ instanceId: 'extra', route: 'pages/extra', query: '', referralPage: null })).toBe(false)
+    f.runtime.onPageUnload('page0')
+    expect(f.runtime.onPageLoad({ instanceId: 'extra', route: 'pages/extra', query: '', referralPage: null })).toBe(true)
+    expect(f.runtime.onPageLoad({ instanceId: 'x'.repeat(513), route: 'pages/x', query: '', referralPage: null })).toBe(false)
   })
 })
 

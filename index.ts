@@ -4,11 +4,12 @@ import { createMiniProgramTracker, matchesMiniProgramAppId, type MiniProgramHost
 import { resolveRuntimeTarget, type RuntimeTarget } from './src/platform/resolve.js'
 import { isBuiltinPlugin, snapshotBuiltinPlugin, type GioBuiltinPlugin } from './src/core/lifecycle.js'
 import { normalizeUniMPConfig, type UniMPInitOptions } from './src/plugins/gioHybridAdapter/contract.js'
-import { createUniMPTracker } from './src/platform/unimp.js'
-import type { NativePluginHost } from './src/platform/native-identifiers.js'
+import { createUniMPTracker, type UniMPGuestHost } from './src/platform/unimp.js'
 import { TrackerRuntime } from './src/core/growingIO.js'
 import { installUniAppLifecycle, type UniAppVueApp } from './src/adapters/uniapp.js'
-import { guid } from './src/utils/tools.js'
+import { asRecord as record, guid } from './src/utils/tools.js'
+import { createWebTracker } from './src/platform/web.js'
+import { installWebLifecycle, webEntrySnapshot } from './src/adapters/web.js'
 
 declare const uni: unknown
 declare const __GIO_UNI_PLATFORM__: string
@@ -20,7 +21,7 @@ let pendingGdpPlugins: readonly GdpPlugin[] = []
 type GdpPlugin = GioBuiltinPlugin | GioPlugin
 
 /** App SDK 只创建单例；重复请求返回首次运行时，避免重复安装生命周期、队列、存储命名空间和上传器。 */
-function createGioTracker(host: AppRuntimeHost | MiniProgramHost, options: AppRuntimeOptions, target: RuntimeTarget): TrackerRuntime {
+function createGioTracker(host: AppRuntimeHost | MiniProgramHost, options: AppRuntimeOptions, target: Exclude<RuntimeTarget, 'web'>): TrackerRuntime {
   if (singleton === null) singleton = target === 'app' ? createAppTracker(host as AppRuntimeHost, options) : createMiniProgramTracker(host, target, options)
   return singleton
 }
@@ -78,19 +79,28 @@ export interface GdpCommand {
   (command: 'clearLocation'): boolean
 }
 
-/** 将非数组对象视为参数记录，拒绝标量和空值。 */
-function record(value: unknown): Readonly<Record<string, unknown>> | null {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Readonly<Record<string, unknown>>
-    : null
+/** 记录初始化入口校验失败的诊断日志，隔离宿主控制台异常。 */
+function initFailure(reason: string): false {
+  try { globalThis.console?.error(`[GrowingIO]：SDK初始化失败，${reason}`) }
+  catch { /* 诊断输出异常不应打断后续业务调用。 */ }
+  return false
 }
 
-/** 检查全局 uni 是否具备 App SDK 所需的宿主方法；缺失时拒绝初始化。 */
-function runtimeHost(): Readonly<{ host: AppRuntimeHost | MiniProgramHost; target: RuntimeTarget }> | null {
+type ResolvedHost = Readonly<{ host: AppRuntimeHost | MiniProgramHost; target: Exclude<RuntimeTarget, 'web'> }>
+  | Readonly<{ host: Readonly<Record<string, unknown>> | null; target: 'web'; browser: Window }>
+
+let retryContext: { app: UniAppVueApp; runtime: ResolvedHost; hashtag: boolean } | null = null
+
+/** 优先识别构建平台和 uni 宿主，仅在浏览器入口中使用 DOM。 */
+function runtimeHost(): ResolvedHost | null {
   const candidate = record(typeof uni === 'undefined' ? (globalThis as Readonly<Record<string, unknown>>).uni : uni)
+  const buildTarget = typeof __GIO_UNI_PLATFORM__ === 'undefined' ? undefined : __GIO_UNI_PLATFORM__
+  const target = resolveRuntimeTarget(candidate ?? {}, buildTarget)
+  if (target === 'web') {
+    return typeof window !== 'undefined' && window.document !== undefined ? { host: candidate, target: 'web', browser: window } : null
+  }
   const required = ['getStorageSync', 'setStorageSync', 'removeStorageSync', 'getNetworkType', 'request']
   if (candidate === null || !required.every(name => typeof candidate[name] === 'function')) return null
-  const target = resolveRuntimeTarget(candidate, typeof __GIO_UNI_PLATFORM__ === 'undefined' ? undefined : __GIO_UNI_PLATFORM__)
   if (target === null || (target === 'app' && !['getDeviceInfo', 'getSystemInfoSync', 'getAppBaseInfo'].every(name => typeof candidate[name] === 'function'))) return null
   return { host: candidate as unknown as AppRuntimeHost | MiniProgramHost, target }
 }
@@ -147,49 +157,72 @@ export const gdp = ((command: unknown, ...args: readonly unknown[]): boolean | s
   if (command === 'init') {
     if (gdpTracker !== null && gdpTracker.canRetryInit()) {
       // 上次初始化在异步恢复阶段失败：复用已安装的生命周期与插件，只重新校验配置并恢复状态。
-      if (typeof args[0] !== 'string' || typeof args[1] !== 'string') return false
+      if (typeof args[0] !== 'string' || typeof args[1] !== 'string') return initFailure('accountId 和 dataSourceId 必须为字符串!')
       const input = record(args[2])
-      if (input === null || !isUniVueApp(input.uniVue) || input.runtime === 'unimp') return false
+      if (input === null || !isUniVueApp(input.uniVue) || input.runtime === 'unimp' || input.uniVue !== retryContext?.app) return initFailure('重试初始化的 uniVue 或运行模式与首次初始化不一致!')
+      const runtime = runtimeHost()
+      if (runtime === null || runtime.target !== retryContext.runtime.target || runtime.host !== retryContext.runtime.host
+        || runtime.target === 'web' && retryContext.runtime.target === 'web' && runtime.browser !== retryContext.runtime.browser) return initFailure('重试初始化的宿主环境不可用或已发生变化!')
       const { uniVue: _app, sdkVersion: _ignoredVersion, ...init } = input
-      return gdpTracker.init({ ...init, accountId: args[0], dataSourceId: args[1] })
+      const config = normalizeInitOptions({ ...init, accountId: args[0], dataSourceId: args[1] }, runtime.target === 'app' ? undefined : runtime.target)
+      if (!config.ok) return initFailure(`初始化参数不合法 (${config.code})!`)
+      if (runtime.target !== 'web' && config.config.miniprogram !== undefined
+        && !matchesMiniProgramAppId(runtime.host, config.config.miniprogram.appId)) return initFailure('配置的 appId 与当前小程序宿主不匹配!')
+      if (!gdpTracker.init({ ...init, accountId: args[0], dataSourceId: args[1] })) return false
+      retryContext.hashtag = config.config.web?.hashtag === true
+      return true
     }
     if (gdpTracker !== null) {
       try { globalThis.console?.warn('[GrowingIO]：SDK重复初始化，请检查是否重复加载SDK或接入其他平台SDK导致冲突!') }
       catch { /* 诊断输出异常不应打断后续业务调用。 */ }
       return false
     }
-    if (typeof args[0] !== 'string' || typeof args[1] !== 'string') return false
+    if (typeof args[0] !== 'string' || typeof args[1] !== 'string') return initFailure('accountId 和 dataSourceId 必须为字符串!')
     const input = record(args[2])
-    if (input === null || !isUniVueApp(input.uniVue)) return false
+    if (input === null || !isUniVueApp(input.uniVue)) return initFailure('缺少有效的 uniVue 应用实例!')
     const { uniVue, sdkVersion: _ignoredVersion, ...init } = input
     if (input.runtime === 'unimp') {
       const value = { ...init, accountId: args[0], dataSourceId: args[1] }
-      if (normalizeUniMPConfig(value) === null || !pendingGdpPlugins.some(plugin => isBuiltinPlugin(plugin) && plugin.name === 'gioHybridAdapter')
-        || pendingGdpPlugins.some(plugin => isBuiltinPlugin(plugin) && plugin.name === 'gioNativeIdentifiers')) return false
+      const config = normalizeUniMPConfig(value)
+      const builtinPlugins = pendingGdpPlugins.filter(isBuiltinPlugin)
+      const hybrid = builtinPlugins.find(plugin => plugin.name === 'gioHybridAdapter')
+      if (hybrid === undefined) return initFailure('UniMP 托管模式需先注册 gioHybridAdapter 插件!')
+      if (builtinPlugins.some(plugin => plugin.name === 'gioNativeIdentifiers')) return initFailure('UniMP 托管模式不支持 gioNativeIdentifiers 插件!')
+      if (config === null) return initFailure('UniMP 初始化参数不合法!')
       const host = record(typeof uni === 'undefined' ? (globalThis as Readonly<Record<string, unknown>>).uni : uni) ?? {}
-      // 不要求本地 App 的存储 / 请求 / 系统 API；缺少 module 在首次前台握手时报告。
-      const tracker = createUniMPTracker(host as NativePluginHost)
-      if (!tracker.registerPlugins(...pendingGdpPlugins.filter(isBuiltinPlugin)) || !tracker.init(value)) return false
+      const tracker = createUniMPTracker(host as UniMPGuestHost, hybrid.options?.transport, config.debug)
+      if (!tracker.registerPlugins(...builtinPlugins) || !tracker.init(value)) return false
       singleton = tracker; gdpTracker = tracker
       installUniAppLifecycle(uniVue, tracker, { host, unimp: true })
       installCustomerPlugins(tracker)
       return true
     }
     const runtime = runtimeHost()
-    if (runtime === null || pendingGdpPlugins.some(plugin => isBuiltinPlugin(plugin) && plugin.name === 'gioHybridAdapter')) return false
+    if (runtime === null) return initFailure('当前运行环境不受支持或缺少必要的宿主 API!')
+    if (pendingGdpPlugins.some(plugin => isBuiltinPlugin(plugin) && plugin.name === 'gioHybridAdapter')) return initFailure('非 UniMP 模式不可注册 gioHybridAdapter 插件!')
     const { host, target } = runtime
-    if (target !== 'app' && pendingGdpPlugins.some(plugin => isBuiltinPlugin(plugin) && plugin.name === 'gioNativeIdentifiers')) return false
+    if (target !== 'app' && pendingGdpPlugins.some(plugin => isBuiltinPlugin(plugin) && plugin.name === 'gioNativeIdentifiers')) return initFailure('gioNativeIdentifiers 仅支持 App 端!')
     const config = normalizeInitOptions({ ...init, accountId: args[0], dataSourceId: args[1] }, target === 'app' ? undefined : target)
-    if (!config.ok || (config.config.miniprogram !== undefined && !matchesMiniProgramAppId(host, config.config.miniprogram.appId))) return false
-    const tracker = createGioTracker(host, {
+    if (!config.ok) return initFailure(`初始化参数不合法 (${config.code})!`)
+    if (runtime.target !== 'web' && config.config.miniprogram !== undefined
+      && !matchesMiniProgramAppId(runtime.host, config.config.miniprogram.appId)) return initFailure('配置的 appId 与当前小程序宿主不匹配!')
+    const runtimeOptions = {
       sdkVersion: SDK_VERSION,
       deviceIdFactory: guid,
       sessionIdFactory: guid,
-    }, target)
+    }
+    let readPageTitle: (() => string | null) | undefined
+    const tracker = runtime.target === 'web' ? createWebTracker(runtime.browser, runtimeOptions, () => readPageTitle?.() ?? null) : createGioTracker(runtime.host, runtimeOptions, runtime.target)
     const registered = new Set(tracker.registeredPluginNames())
     const builtinPlugins = pendingGdpPlugins.filter(isBuiltinPlugin).filter((plugin) => !registered.has(plugin.name))
     if (!tracker.registerPlugins(...builtinPlugins) || !tracker.init({ ...init, accountId: args[0], dataSourceId: args[1] })) return false
-    installUniAppLifecycle(uniVue, tracker, { host, miniprogram: target === 'app' ? undefined : target })
+    retryContext = { app: uniVue, runtime, hashtag: config.config.web?.hashtag === true }
+    if (runtime.target === 'web') {
+      const { browser } = runtime
+      const readHashtag = () => retryContext?.hashtag === true
+      if (runtime.host === null) installWebLifecycle(browser, tracker, readHashtag)
+      else readPageTitle = installUniAppLifecycle(uniVue, tracker, { host, web: { entry: () => webEntrySnapshot(browser, readHashtag()), title: () => browser.document.title } })
+    } else installUniAppLifecycle(uniVue, tracker, { host, miniprogram: runtime.target === 'app' ? undefined : runtime.target })
     gdpTracker = tracker
     installCustomerPlugins(tracker)
     return true
@@ -226,5 +259,5 @@ declare global {
 export default gdp
 
 export type { GioBuiltinPlugin } from './src/core/lifecycle.js'
-export type { HybridOptions, HybridReady, HybridError, HybridErrorCode } from './src/plugins/gioHybridAdapter/contract.js'
+export type { HybridOptions, UniMPInitOptions, UniMPMessage } from './src/plugins/gioHybridAdapter/contract.js'
 export type { NativeIdentifierField } from './src/plugins/gioNativeIdentifiers/index.js'

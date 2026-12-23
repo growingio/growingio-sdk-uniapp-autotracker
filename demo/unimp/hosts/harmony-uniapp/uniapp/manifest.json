@@ -1,0 +1,8 @@
+{
+  "name": "GrowingIO UniMP 鸿蒙 uni-app 宿主",
+  "appid": "__UNI__9A5108E",
+  "versionName": "0.3.0",
+  "versionCode": "300",
+  "vueVersion": "3",
+  "uniStatistics": { "enable": false }
+}

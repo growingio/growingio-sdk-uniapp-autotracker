@@ -3,7 +3,7 @@ import sdkGdp, {
   type GioAttributes,
   type GioGdpInitOptions,
   type GioPlugin,
-} from '../../demo/uni_modules/gio-uniapp-autotracker/index.js'
+} from '../../demo/uniapp/uni_modules/gio-uniapp-autotracker/index.js'
 
 const app = {
   mixin(_options: Readonly<Record<string, unknown>>): void {},
@@ -22,7 +22,7 @@ command('setOptions', { dataCollect: true })
 command('identify', 'device')
 const info: string | null = command('getGioInfo')
 void info
-command('registerPlugins', [{ name: 'gioHybridAdapter', options: { onReady: state => { void state.collecting }, onError: error => { void error.code } } }])
+command('registerPlugins', [{ name: 'gioHybridAdapter', options: { penetrateHybrid: true, transport: 'auto' } }])
 command('registerPlugins', [{ name: 'gioNativeIdentifiers', options: { fields: ['idfa', 'idfv'] } }])
 command('init', 'account-id', 'data-source-id', { runtime: 'unimp', appId: '__UNI__guest', uniVue: app })
 

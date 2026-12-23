@@ -1,0 +1,13 @@
+{
+  "name": "GrowingIO UniMP Android",
+  "appid": "__UNI__B16E180",
+  "description": "GrowingIO Android SDK and UniMP test host",
+  "versionName": "0.2.0",
+  "versionCode": "200",
+  "vueVersion": "3",
+  "uniStatistics": { "enable": false },
+  "app-plus": {
+    "modules": { "UniMP": { "description": "uni小程序" } },
+    "distribute": { "android": { "packagename": "com.example.giounimpm0host" } }
+  }
+}

@@ -4,6 +4,7 @@ import type { IdentityHydration, QueueHydration, SessionHydration } from './stor
 import type { SystemContext } from '../types/index.js'
 import { validNativeIdentifierOptions, type NativeIdentifierOptions } from '../plugins/gioNativeIdentifiers/index.js'
 import { validHybridOptions, type HybridOptions } from '../plugins/gioHybridAdapter/contract.js'
+import { utf8ByteLength } from '../utils/tools.js'
 
 export type GioBuiltinPlugin = Readonly<{
   name: 'gioEventAutoTracking'
@@ -76,7 +77,7 @@ export class TrackerLifecycle {
   private configValue: ResolvedGioConfig | null = null
   private readonly plugins = new BuiltinPluginRegistry()
 
-  public constructor(private readonly target?: import('../types/index.js').MiniProgramTarget) {}
+  public constructor(private readonly target?: import('../types/index.js').MiniProgramTarget | 'web') {}
 
   /** 通过注册表校验初始化前的内置插件声明。 */
   public registerPlugins(...plugins: GioBuiltinPlugin[]): boolean {
@@ -145,20 +146,6 @@ const DEFAULT_LIMITS: BootstrapBufferLimits = {
   maxBytes: MAX_BOOTSTRAP_BUFFER_BYTES,
 }
 
-/** 计算 JSON 快照的 UTF-8 字节数，合法代理对按四字节计。 */
-function utf8ByteLength(value: string): number {
-  let size = 0
-  for (let index = 0; index < value.length; index += 1) {
-    const unit = value.charCodeAt(index)
-    if (unit <= 0x7f) size += 1
-    else if (unit <= 0x7ff) size += 2
-    else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < value.length && value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff) {
-      size += 4
-      index += 1
-    } else size += 3
-  }
-  return size
-}
 
 /** 状态和系统上下文恢复前保存有界 JSON 快照，不驱逐先前意图。 */
 export class BootstrapBuffer {

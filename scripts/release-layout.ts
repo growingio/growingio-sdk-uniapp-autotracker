@@ -37,11 +37,11 @@ export async function hashes(directory: string): Promise<Record<string, string>>
 /** 对源码、测试、文档和发布配置共同计算构建依据，阻止复用过期交付包。 */
 export async function sourceHash(baseDirectory = root): Promise<string> {
   const inputs = ['index.ts', 'autotrack.ts', 'vite.ts', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'tsconfig.build.json', 'tsconfig.dev.json', 'vitest.config.ts', 'README.md', 'LICENSE',
-    // 编译矩阵直接使用这些 demo 源码；不扫描生成的 demo/uni_modules，避免构建摘要自引用。
-    'demo/main.ts', 'demo/sdk-state.ts', 'demo/miniprogram-config.ts', 'demo/manifest.example.json']
+    // 编译矩阵直接使用这些 demo 源码；不扫描生成的 demo/uniapp/uni_modules，避免构建摘要自引用。
+    'demo/uniapp/main.ts', 'demo/uniapp/sdk-state.ts', 'demo/uniapp/miniprogram-config.ts', 'demo/uniapp/manifest.example.json', 'demo/uniapp/vite.config.ts']
   // 测试与门禁配置也属于本次构建依据，改动后不能沿用旧交付包的检查结果。
   // 注意：doc 不参与构建指纹，因为 doc 已不进入交付包，其变化不影响产物。
-  for (const directory of ['src', 'scripts', 'test', '.github/workflows']) inputs.push(...(await files(join(baseDirectory, directory))).map((file) => `${directory}/${file}`))
+  for (const directory of ['src', 'scripts', 'test', 'integrations/unimp/uts', '.github/workflows']) inputs.push(...(await files(join(baseDirectory, directory))).map((file) => `${directory}/${file}`))
   const hash = createHash('sha256')
   for (const file of inputs.sort()) hash.update(file).update('\0').update(await readFile(join(baseDirectory, file))).update('\0')
   return hash.digest('hex')

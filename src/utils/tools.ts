@@ -124,3 +124,28 @@ export function normalizeCollectorHost(host: string): string | null {
   const domain = asciiDomain(host)
   return domain === null ? null : normalizeIpv4(domain)
 }
+
+/** 将非数组对象视为记录视图，过滤空值、数组与标量。 */
+export function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
+/** 计算字符串的 UTF-8 字节长度（不依赖 TextEncoder / Buffer，合法代理对按 4 字节计）。 */
+export function utf8ByteLength(value: string): number {
+  let size = 0
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index)
+    if (unit <= 0x7f) size += 1
+    else if (unit <= 0x7ff) size += 2
+    else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < value.length) {
+      const next = value.charCodeAt(index + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        size += 4
+        index += 1
+      } else size += 3
+    } else size += 3
+  }
+  return size
+}

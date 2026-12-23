@@ -1,0 +1,13 @@
+{
+  "name": "GrowingIO UniMP 联调客体",
+  "appid": "__UNI__834057E",
+  "description": "Android UniMP 宿主采集联调",
+  "versionName": "0.2.0",
+  "versionCode": "200",
+  "vueVersion": "3",
+  "uniStatistics": { "enable": false },
+  "app-plus": {
+    "usingComponents": true,
+    "optimization": { "subPackages": false }
+  }
+}

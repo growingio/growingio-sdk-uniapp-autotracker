@@ -87,7 +87,8 @@ describe('schema v2 Vue instrumentation', () => {
       fixture.fire(0, 'onChange', { currentTarget: { dataset: { growingTrack: true } }, detail: { value: 1 } })
       expect(dispatch.mock.results.map(result => result.value)).toEqual([
         { kind: 'click', xpath: '#save', textValue: null, index: null, hyperlink: null },
-        { kind: 'change', xpath: '#save', textValue: '1' },
+        // 展开绑定也可能改变 mode；无法确认实际模式时不能按 selector 解释值。
+        { kind: 'change', xpath: '#save', textValue: null },
       ])
     } finally { fixture.unmount() }
   })
@@ -163,6 +164,8 @@ describe('schema v2 Vue instrumentation', () => {
     '<script setup>const submit = e => e</script>',
     '<script>export default { setup() { const saveOrder = e => e; return { submit: saveOrder } } }</script>',
     '<script lang="ts">export default { methods: { submit(e: unknown) { return e } } }</script>',
+    '<script lang="ts">import { defineComponent } from "vue"\nexport default defineComponent({ methods: { submit(e: unknown) { return e } } })</script>',
+    '<script lang="ts">import { defineComponent } from "vue"\nexport default defineComponent({ setup() { const saveOrder = (e: unknown) => e; return { submit: saveOrder } } })</script>',
   ])('compiles and executes the template-visible binding in each SFC script form', (script) => {
     const dispatch = vi.fn()
     const fixture = mountAutoTrackSfc(`${script}<template><button id="buy" @click="submit($event)" /></template>`, dispatch)
@@ -350,6 +353,9 @@ describe('schema v2 Vue instrumentation', () => {
     plugin.transform.call({ warn: (warning) => warnings.push(warning) }, '<view/>', 'page.nvue')
     expect(warnings[1]).toContain('page.nvue:0 .nvue_not_instrumented')
     expect(plugin.transform.call(undefined, 'const a = 1', 'entry.tsx')).toBeNull()
+    expect(plugin.transform.call({ warn: (warning) => warnings.push(warning) }, source('<button @tap="save($event)"/>'), '/project/node_modules/pkg/comp.vue')).toBeNull()
+    expect(plugin.transform.call({ warn: (warning) => warnings.push(warning) }, '<view/>', '/project/node_modules/pkg/comp.nvue')).toBeNull()
+    expect(warnings).toHaveLength(2)
     expect(gioUniappAutoTrack({ enabled: false }).transform.call(undefined, source('<button @tap="save($event)"/>'), 'page.vue')).toBeNull()
   })
   it('instruments listeners inside event modifiers so the probe only follows business execution', () => {
@@ -450,10 +456,10 @@ describe('schema v2 Vue instrumentation', () => {
     ])('keeps references Vue does not cache: %s', (template) => {
       expect(transformAutoTrackTemplate(template, 'gioAutoTrack', app)).toMatchObject({ code: template, changed: false, warnings: [{ code: 'complex_handler' }] })
     })
-    it('only rewrites references for App builds', () => {
+    it('selects reference rewriting for App and mini-program builds', () => {
       const previous = process.env.UNI_PLATFORM
       try {
-        for (const [platform, changed] of [['app', true], ['app-harmony', true], ['mp-weixin', false], [undefined, false]] as const) {
+        for (const [platform, changed] of [['app', true], ['app-harmony', true], ['mp-weixin', true], [undefined, false]] as const) {
           if (platform === undefined) delete process.env.UNI_PLATFORM
           else process.env.UNI_PLATFORM = platform
           expect(gioUniappAutoTrack().transform.call(undefined, source('<button @tap="save"/>'), 'page.vue') !== null).toBe(changed)

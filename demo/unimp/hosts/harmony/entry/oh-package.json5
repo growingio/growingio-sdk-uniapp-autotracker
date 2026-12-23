@@ -1,0 +1,8 @@
+{
+  "name": "entry",
+  "version": "1.0.0",
+  "dependencies": {
+    "@dcloudio/uni-app-runtime": "file:../libs/UniAppRuntime.har",
+    "@growingio/analytics": "latest"
+  }
+}

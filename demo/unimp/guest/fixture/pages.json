@@ -1,0 +1,11 @@
+{
+  "pages": [
+    { "path": "pages/home/index", "style": { "navigationBarTitleText": "UniMP 采集联调" } },
+    { "path": "pages/detail/index", "style": { "navigationBarTitleText": "UniMP 第二页" } }
+  ],
+  "globalStyle": {
+    "navigationBarBackgroundColor": "#f4f7fa",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f4f7fa"
+  }
+}

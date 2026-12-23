@@ -6,14 +6,18 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfigFromFile } from 'vite'
 import type { UniAppAutoTrackVitePlugin } from '../src/compiler/vite.js'
-import { archivesDir, hashes, metadata, modulesDir, npmDir, npmName, root, uniModuleId } from './release-layout.js'
+import { archivesDir, hashes, metadata, modulesDir, npmDir, npmName, root, sourceHash, uniModuleId } from './release-layout.js'
+import { MINI_PROGRAM_TARGETS } from '../src/constants/miniprogram.js'
 
 const release = JSON.parse(await readFile(join(archivesDir, 'release.json'), 'utf8')) as { name: string; npmFile: string; npmIntegrity: string; uniFile: string; uniSha256: string; version: string }
 assert.equal(release.name, npmName)
 assert.equal(release.version, metadata.version)
 assert.equal(`sha512-${createHash('sha512').update(await readFile(join(archivesDir, release.npmFile))).digest('base64')}`, release.npmIntegrity)
 assert.equal(createHash('sha256').update(await readFile(join(archivesDir, release.uniFile))).digest('hex'), release.uniSha256)
+const buildState = JSON.parse(await readFile(join(root, 'dist/build-state.json'), 'utf8')) as { sourceHash: string }
+assert.equal(await sourceHash(), buildState.sourceHash, '正式包消费者不能使用过期构建')
 const temporary = await mkdtemp(join(tmpdir(), 'gio-sdk-consumers-'))
+const productionAutoTrack: Array<{ channel: string; target: string; verification: string }> = []
 try {
   for (const channel of ['npm', 'uni_modules']) {
     const project = join(temporary, channel)
@@ -27,6 +31,14 @@ try {
     }
     const installed = channel === 'npm' ? join(project, 'node_modules', npmName) : join(project, 'uni_modules', uniModuleId)
     assert.deepEqual(await hashes(installed), await hashes(channel === 'npm' ? npmDir : modulesDir), `${channel} 实际安装文件与验证过的构建产物不一致`)
+    for (const target of MINI_PROGRAM_TARGETS) {
+      for (const verification of ['absent', 'false']) {
+        execFileSync(process.execPath, [join(root, 'test/fixtures/miniprogram/production-consumer.mjs'), installed, root, target, verification], {
+          cwd: project, env: { ...process.env, NODE_ENV: 'production' }, stdio: 'inherit', timeout: 30_000,
+        })
+        productionAutoTrack.push({ channel, target, verification })
+      }
+    }
     const entry = channel === 'npm' ? npmName : `./uni_modules/${uniModuleId}/index.js`
     const vite = channel === 'npm' ? `${npmName}/vite` : `./uni_modules/${uniModuleId}/vite.js`
     const autotrack = channel === 'npm' ? `${npmName}/autotrack` : `./uni_modules/${uniModuleId}/autotrack.js`
@@ -75,24 +87,28 @@ console.log('consumer_passed:${channel}');
     execFileSync(process.execPath, [join(project, 'consumer.mjs')], { cwd: project, stdio: 'inherit', timeout: 30_000 })
     await writeFile(join(project, 'hybrid-consumer.mjs'), `
 import assert from 'node:assert/strict'; import gdp from ${JSON.stringify(entry)};
-const hooks=[],requests=[],events=[],errors=[]; let tracker,userId=null,userKey=null;
-const flush=async()=>{for(let n=0;n<40;n++)await Promise.resolve()};
-globalThis.uni={requireNativePlugin:name=>{assert.equal(name,'GrowingIOUniMPBridge');return{invoke:(request,done)=>{
- requests.push(request); const {version,requestId,instanceId,generation}=request; const header={version,requestId,instanceId,generation};
- if(request.method==='hello'){done({...header,status:'ok',connectionId:'native-connection',payload:{hostType:'native',appId:'guest',accountId:'account',dataSourceId:'source',idMapping:true,platform:'Android',nativeSdkVersion:'4.4.0',host:{dataCollect:true,containerVisible:true},events:['PAGE','CUSTOM','VIEW_CLICK','VIEW_CHANGE','LOGIN_USER_ATTRIBUTES'],identityWrite:true}});return;}
- if(request.method==='setUserId'){userId=request.payload.userId;userKey=request.payload.userKey??null;}
- else if(request.method==='clearUserId'){userId=null;userKey=null;}
- else{assert.equal(request.method,'dispatchEvent');const event=request.payload.event;for(const field of ['deviceId','sessionId','eventSequenceId','domain','platform','userId'])assert.equal(field in event,false);events.push({...event,userId,userKey});}
- done({...header,connectionId:'native-connection',status:request.method==='dispatchEvent'?'accepted':'ok',host:{dataCollect:true,containerVisible:true}});
-}}}};
-assert.equal(gdp('registerPlugins',[{name:'gioHybridAdapter',options:{transport:'native-module',onError:error=>errors.push(error)}},{name:'capture',install:value=>{tracker=value}}]),true);
+const hooks=[],messages=[],events=[]; let tracker;
+globalThis.uni={sendNativeEvent:(event,data,cb)=>{
+ assert.equal(event,'__gio_unimp_bridge__'); assert.equal(typeof cb,'function');
+ const msg=JSON.parse(data); messages.push(msg);
+ if(msg.messageType==='dispatchEvent'){
+  const payload=JSON.parse(msg.data);
+  for(const field of ['deviceId','sessionId','eventSequenceId','domain','platform','userId','pageShowTimestamp'])assert.equal(field in payload,false);
+  events.push(payload);
+ }
+}};
+assert.equal(gdp('registerPlugins',[{name:'gioHybridAdapter',options:{transport:'auto',penetrateHybrid:true}},{name:'capture',install:value=>{tracker=value}}]),true);
 assert.equal(gdp('init','account','source',{uniVue:{mixin:value=>hooks.push(value)},runtime:'unimp',appId:'guest',idMapping:true}),true);
-assert.equal(requests.length,0);hooks[0].onShow.call({$mpType:'component'},{});assert.equal(requests.length,0);
-hooks[0].onShow.call({$mpType:'app'},{});const page={$mpType:'page',$page:{route:'pages/home'}};hooks[0].onLoad.call(page,{q:'中文'});hooks[0].onShow.call(page,{});await flush();assert.equal(tracker.ready(),true);
-assert.equal(gdp('setUserId','A','key'),true);assert.equal(gdp('track','E1'),true);assert.equal(gdp('clearUserId'),true);assert.equal(gdp('track','E2'),true);await flush();
-assert.deepEqual(events.map(event=>event.eventType),['PAGE','CUSTOM','CUSTOM']);assert.deepEqual(events.slice(1).map(event=>[event.eventName,event.userId,event.userKey]),[['E1','A','key'],['E2',null,null]]);
-assert.equal(gdp('getGioInfo'),null);assert.equal(gdp('identify','device'),false);assert.equal(gdp('setLocation',1,2),false);await flush();assert.equal(errors.at(-1).code,'location_owned_by_host');
-hooks[0].onHide.call({$mpType:'app'});console.log('hybrid_consumer_passed:${channel}');
+assert.equal(tracker.ready(),true); assert.equal(tracker.failed(),false); assert.equal(await tracker.whenReady(),true);
+assert.equal(messages.length,0); hooks[0].onShow.call({$mpType:'component'},{}); assert.equal(messages.length,0);
+hooks[0].onShow.call({$mpType:'app'},{}); const page={$mpType:'page',$page:{route:'pages/home'}};
+hooks[0].onLoad.call(page,{q:'中文'}); hooks[0].onShow.call(page,{});
+assert.equal(gdp('setUserId','A','key'),true); assert.equal(gdp('track','E1'),true); assert.equal(gdp('clearUserId'),true); assert.equal(gdp('track','E2'),true);
+assert.deepEqual(events.map(event=>event.eventType),['PAGE','CUSTOM','CUSTOM']);
+assert.deepEqual(messages.map(m=>m.messageType),['dispatchEvent','setNativeUserIdAndUserKey','dispatchEvent','clearNativeUserId','dispatchEvent']);
+assert.equal(messages[1].data,'{"userId":"A","userKey":"key"}'); assert.equal(messages[3].data,'');
+assert.equal(gdp('getGioInfo'),null); assert.equal(gdp('identify','device'),false); assert.equal(gdp('setLocation',1,2),false);
+hooks[0].onHide.call({$mpType:'app'}); console.log('hybrid_consumer_passed:${channel}');
 `)
     execFileSync(process.execPath, [join(project, 'hybrid-consumer.mjs')], { cwd: project, stdio: 'inherit', timeout: 30_000 })
     await writeFile(join(project, 'advanced-consumer.mjs'), `
@@ -115,7 +131,7 @@ assert.equal(gdp('setOptions',{dataCollect:false}),true);assert.deepEqual(Object
 hooks[0].onHide.call({});console.log('advanced_consumer_passed:${channel}');
 `)
     execFileSync(process.execPath, [join(project, 'advanced-consumer.mjs')], { cwd: project, stdio: 'inherit', timeout: 30_000 })
-    await writeFile(join(project, 'consumer.mts'), `import gdp from ${JSON.stringify(entry)};\nimport { gioUniappAutoTrack } from ${JSON.stringify(vite)};\nimport { dispatchAutoTrack } from ${JSON.stringify(autotrack)};\ngdp('track', 'typed', { value: 0 });\ngdp('identify', 'assigned');\nconst info: string | null = gdp('getGioInfo');\ngdp('registerPlugins', [{name:'gioHybridAdapter',options:{onReady:state=>{void state.identityBlocked},onError:error=>{void error.outcome}}},{name:'gioNativeIdentifiers',options:{fields:['oaid']}}]);\ngdp('init','account','source',{runtime:'unimp',appId:'guest',uniVue:{mixin:()=>{}}});\ngioUniappAutoTrack();\nvoid dispatchAutoTrack;void info;\n`)
+    await writeFile(join(project, 'consumer.mts'), `import gdp from ${JSON.stringify(entry)};\nimport { gioUniappAutoTrack } from ${JSON.stringify(vite)};\nimport { dispatchAutoTrack } from ${JSON.stringify(autotrack)};\ngdp('track', 'typed', { value: 0 });\ngdp('identify', 'assigned');\nconst info: string | null = gdp('getGioInfo');\ngdp('registerPlugins', [{name:'gioHybridAdapter',options:{penetrateHybrid:true,transport:'auto'}},{name:'gioNativeIdentifiers',options:{fields:['oaid']}}]);\ngdp('init','account','source',{runtime:'unimp',appId:'guest',uniVue:{mixin:()=>{}}});\ngioUniappAutoTrack();\nvoid dispatchAutoTrack;void info;\n`)
     execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '--strict', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', 'consumer.mts'], { cwd: project, stdio: 'inherit', timeout: 30_000 })
 
     // 验证工具使用仓库锁定的 Vite；SDK 解析仍只能来自仓库外安装的交付包。
@@ -138,4 +154,10 @@ hooks[0].onHide.call({});console.log('advanced_consumer_passed:${channel}');
       console.log(`vite_config_passed:${channel}:${mode}`)
     }
   }
+  assert.equal(await sourceHash(), buildState.sourceHash, '正式包验证期间源码已变化')
+  const reportDir = join(root, 'test-results/miniprogram-production')
+  await mkdir(reportDir, { recursive: true })
+  await writeFile(join(reportDir, `${metadata.version}.json`), JSON.stringify({ sourceHash: buildState.sourceHash, version: metadata.version,
+    productionAutoTrack, runtimeConsumers: productionAutoTrack.length, deviceAcceptance: false, realCollectorAcceptance: false }, null, 2) + '\n')
+  console.log(`miniprogram_production_checked:${productionAutoTrack.length}_runtime_consumers`)
 } finally { await rm(temporary, { recursive: true, force: true }) }
