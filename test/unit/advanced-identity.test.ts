@@ -89,6 +89,19 @@ describe('forceLogin and embedded identity', () => {
     })
   })
 
+  it('marks gionewdevice as true on the first real session established after delayed consent', async () => {
+    const { tracker, setNow } = runtimeFixture()
+    tracker.init({ ...config, dataCollect: false })
+    tracker.onAppShow(show)
+    await tracker.whenReady()
+    expect(tracker.setDataCollect(true)).toBe(true)
+    expect(new URLSearchParams(tracker.getGioInfo()!).get('gionewdevice')).toBe('true')
+    tracker.onAppHide()
+    setNow(40_000)
+    tracker.onAppShow(show)
+    expect(new URLSearchParams(tracker.getGioInfo()!).get('gionewdevice')).toBe('false')
+  })
+
   it.each([null, undefined, '', ' ', '-', 'null', 'undefined', 0, -1, Infinity, NaN, {}, '\ud800', 'a'.repeat(1001)])('rejects invalid assigned identity %j', value => {
     expect(assignedDeviceId(value)).toBeNull()
   })

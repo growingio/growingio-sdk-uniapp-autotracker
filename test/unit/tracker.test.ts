@@ -1,3 +1,4 @@
+import { DEFAULT_SERVER_URL } from '../../src/constants/config.js'
 import { storageKeys } from '../../src/core/storage/index.js'
 import { readIdentityRecord } from '../../src/core/userStore.js'
 import { testAutoTrackProfile } from '../support/autotrack-fixture.js'
@@ -184,6 +185,8 @@ describe('TrackerRuntime', () => {
       if (phase === 'ready') tracker.onAppShow({ path: '/home', query: '' })
       const properties = { missing: undefined as string | undefined, invalid: NaN, infinite: Infinity, invalidDate: new Date(NaN), date: new Date(0), list: [undefined, null, false, 0] }
       expect(tracker.track('attributes', properties)).toBe(true)
+      expect(tracker.setUserAttributes({})).toBe(false)
+      expect(tracker.setUserAttributes({ invalid: NaN })).toBe(false)
       expect(tracker.setUserAttributes({ missing: undefined })).toBe(true)
       properties.missing = 'later'
       if (phase !== 'ready') tracker.onAppShow({ path: '/home', query: '' })
@@ -566,6 +569,25 @@ describe('TrackerRuntime', () => {
     expect(tracker.setUserId('user-a', 'key-a')).toBe(true)
     expect(tracker.setUserId('user-b', 'key-b')).toBe(true)
     expect(warnings).toStrictEqual(['[GrowingIO]: userKey ignored because idMapping is disabled'])
+  })
+
+  it('warns when an invalid explicit serverUrl falls back to the default collector URL', () => {
+    const createWithLogger = (warnings: string[]) => new TrackerRuntime({
+      storage: new MemoryStorage(), systemContext: { load: async () => system }, clock: { now: () => 100 },
+      timezone: { getOffsetMinutes: () => -480 }, deviceIdFactory: () => 'device-1', sessionIdFactory: () => 'session-1',
+      orientation: () => 'PORTRAIT',
+      logger: { info: () => undefined, success: () => undefined, error: () => undefined, debug: () => undefined, warn: (message) => { warnings.push(message) } },
+    })
+    for (const invalidUrl of ['ftp://invalid.example.com', `${DEFAULT_SERVER_URL}//`]) {
+      const warnings: string[] = []
+      expect(createWithLogger(warnings).init({ accountId: 'account', dataSourceId: 'source', serverUrl: invalidUrl })).toBe(true)
+      expect(warnings).toContain('[GrowingIO]: invalid serverUrl, falling back to default collector URL')
+    }
+    for (const validOrEmpty of ['', '   ', `${DEFAULT_SERVER_URL}/`]) {
+      const warnings: string[] = []
+      expect(createWithLogger(warnings).init({ accountId: 'account', dataSourceId: 'source', serverUrl: validOrEmpty })).toBe(true)
+      expect(warnings).not.toContain('[GrowingIO]: invalid serverUrl, falling back to default collector URL')
+    }
   })
   it('在首次 AppShow 建立会话后按原顺序处理早期事件和身份修改', async () => {
     const { tracker } = createTracker()
