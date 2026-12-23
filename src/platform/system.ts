@@ -142,7 +142,8 @@ export class AppSystemContextPort implements SystemContextPort {
       deviceBrand: text(device.deviceBrand ?? device.brand ?? system.deviceBrand ?? system.brand, 'UNKNOWN'),
       deviceModel: text(device.deviceModel ?? device.model ?? system.deviceModel ?? system.model, 'UNKNOWN'),
       deviceType: targetPlatform === 'Android' ? androidDeviceType(Math.min(width, height), device.deviceType) : deviceType(device.deviceType),
-      appVersion: text(this.configuredAppVersion, text(app.appVersion, text(system.appVersion))),
+      // 标准调试基座与 wgt 热更新场景下，appVersion 为原生壳版本，manifest.json 中的应用版本位于 appWgtVersion。
+      appVersion: text(this.configuredAppVersion, text(app.appWgtVersion, text(app.appVersion, text(system.appWgtVersion, text(system.appVersion))))),
       language: language(app.appLanguage ?? app.language),
       sdkVersion: this.sdkVersion,
     }

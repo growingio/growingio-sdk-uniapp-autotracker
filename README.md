@@ -67,7 +67,7 @@ export function createApp() {
 | `serverUrl` | `string` | 否 | 数据上报地址 |
 | `dataCollect` | `boolean` | 否 | 是否开启采集，默认开启 |
 | `sessionExpires` | `number` | 否 | 会话过期时长（分钟），默认 0.5，最大 360 |
-| `appVersion` | `string` | 否 | 上报的应用版本，缺省时自动读取宿主版本 |
+| `appVersion` | `string` | 否 | 上报的应用版本，缺省时优先读取 `appWgtVersion` 并回退 `appVersion` |
 | `idMapping` | `boolean` | 否 | 是否启用身份映射 |
 | `debug` | `boolean` | 否 | 是否在控制台输出调试信息 |
 
