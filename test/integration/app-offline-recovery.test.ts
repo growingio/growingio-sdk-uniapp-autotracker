@@ -284,3 +284,216 @@ describe.each(['android', 'ios', 'harmonyos'])('%s App 自动补发', platform =
     expect(vi.getTimerCount()).toBe(0)
   })
 })
+
+describe('离线强杀与冷启动存储桥延迟就绪恢复', () => {
+  it('iOS 断网触发事件后强杀导致 wxstorage 丢失或回退时，重启联网保留 deviceId、userId、eventSequenceId 与离线队列', async () => {
+    const nsUserDefaults = new Map<string, string>()
+    const handle = { kind: 'NSUserDefaults' }
+    vi.stubGlobal('plus', {
+      ios: {
+        invoke: (target: unknown, selector: string, arg1?: unknown, arg2?: unknown) => {
+          if (target === 'NSUserDefaults' && selector === 'standardUserDefaults') return handle
+          if (target === handle && selector === 'stringForKey:') return nsUserDefaults.get(String(arg1)) ?? null
+          if (target === handle && selector === 'setObject:forKey:') { nsUserDefaults.set(String(arg2), String(arg1)); return undefined }
+          if (target === handle && selector === 'removeObjectForKey:') { nsUserDefaults.delete(String(arg1)); return undefined }
+          return null
+        },
+        deleteObject: () => undefined,
+      },
+    })
+
+    let deviceCounter = 0
+    const makeIosApp = (initialNetwork: string, wxStorage: Map<string, string>) => {
+      let networkType = initialNetwork
+      let listener: ((value: NetworkNotification) => void) | undefined
+      const received: ProtocolEvent[] = []
+      const host: AppRuntimeHost = {
+        getStorageSync: key => wxStorage.get(key),
+        setStorageSync: (key, value) => { wxStorage.set(key, value) },
+        removeStorageSync: key => { wxStorage.delete(key) },
+        getDeviceInfo: () => ({ platform: 'ios' }),
+        getSystemInfoSync: () => ({ deviceOrientation: 'portrait' }),
+        getAppBaseInfo: () => ({ appVersion: '1.1.0', bundleId: 'com.growingio.analytics', appName: 'gio-uniapp-autotracker-showcase' }),
+        getNetworkType: options => { options.success({ networkType }) },
+        onNetworkStatusChange: next => { listener = next },
+        request: options => {
+          if (networkType === 'none') { options.fail({ errMsg: 'request:fail offline' }); return }
+          received.push(...JSON.parse(options.data) as ProtocolEvent[])
+          options.success({ statusCode: 204 })
+        },
+      }
+      let sessionCounter = 0
+      const tracker = createAppTracker(host, {
+        sdkVersion: '1.0.0',
+        deviceIdFactory: () => `device-${++deviceCounter}`,
+        sessionIdFactory: () => `session-${++sessionCounter}`,
+      })
+      return {
+        tracker,
+        wxStorage,
+        received,
+        disconnect: () => { networkType = 'none'; listener?.({ networkType, isConnected: false }) },
+      }
+    }
+
+    const wxStorage = new Map<string, string>()
+    const first = makeIosApp('wifi', wxStorage)
+    first.tracker.init({ accountId: 'account', dataSourceId: 'a855a5bfc9a0ed54', idMapping: true })
+    await first.tracker.whenReady()
+    first.tracker.onAppShow({ path: 'pages/index/index', query: '' })
+    expect(first.tracker.setUserId('demo-user-001', 'demo-key')).toBe(true)
+    expect(first.tracker.track('online_action')).toBe(true)
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+    expect(first.received.map(e => e.eventName ?? e.eventType)).toEqual(['VISIT', 'online_action'])
+
+    first.disconnect()
+    expect(first.tracker.track('offline_action_1')).toBe(true)
+    expect(first.tracker.track('offline_action_2')).toBe(true)
+    first.tracker.onAppHide()
+    await vi.advanceTimersByTimeAsync(0)
+
+    // 模拟 SIGKILL 导致 wxstorage.plist 未刷盘丢失
+    wxStorage.clear()
+
+    const restarted = makeIosApp('wifi', wxStorage)
+    restarted.tracker.init({ accountId: 'account', dataSourceId: 'a855a5bfc9a0ed54', idMapping: true })
+    await restarted.tracker.whenReady()
+    restarted.tracker.onAppShow({ path: 'pages/index/index', query: '' })
+    restarted.tracker.track('after_restart')
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+
+    expect(restarted.received.map(e => e.eventName ?? e.eventType)).toEqual([
+      'offline_action_1',
+      'offline_action_2',
+      'APP_CLOSED',
+      'VISIT',
+      'after_restart',
+    ])
+    for (const event of restarted.received) {
+      expect(event.deviceId).toBe('device-1')
+      expect(event.userId).toBe('demo-user-001')
+      expect(event.userKey).toBe('demo-key')
+    }
+    const sequenced = restarted.received.filter(e => typeof e.eventSequenceId === 'number').map(e => e.eventSequenceId)
+    expect(sequenced).toEqual([3, 4, 5, 6])
+  })
+
+  it('冷启动 main.ts 期间存储桥暂不可用，直至 onAppShow 后恢复可读时，不覆盖旧状态且平移重写暂存事件', async () => {
+    const sharedStorage = new Map<string, string>()
+    let deviceCounter = 0
+    const first = app('ios', 'normal', 'wifi', sharedStorage)
+    first.tracker.init({ accountId: 'account', dataSourceId: 'source', idMapping: true })
+    await first.tracker.whenReady()
+    first.tracker.onAppShow({ path: 'pages/index/index', query: '' })
+    first.tracker.setUserId('demo-user-001', 'demo-key')
+    first.tracker.track('before_offline')
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+    first.disconnect()
+    first.tracker.track('offline_cached')
+    first.tracker.onAppHide()
+    await vi.advanceTimersByTimeAsync(0)
+    const originalDeviceId = first.received[0]!.deviceId
+
+    let storageReady = false
+    const coldReceived: ProtocolEvent[] = []
+    const coldHost: AppRuntimeHost = {
+      getStorageSync: key => {
+        if (!storageReady) throw new Error('bridge_not_ready')
+        return sharedStorage.get(key)
+      },
+      setStorageSync: (key, value) => {
+        if (!storageReady) throw new Error('bridge_not_ready')
+        sharedStorage.set(key, value)
+      },
+      removeStorageSync: key => { sharedStorage.delete(key) },
+      getDeviceInfo: () => ({ platform: 'ios' }),
+      getSystemInfoSync: () => ({ deviceOrientation: 'portrait' }),
+      getAppBaseInfo: () => ({ appVersion: '1.1.0', bundleId: 'app.recovery' }),
+      getNetworkType: options => { options.success({ networkType: 'wifi' }) },
+      onNetworkStatusChange: () => undefined,
+      request: options => {
+        coldReceived.push(...JSON.parse(options.data) as ProtocolEvent[])
+        options.success({ statusCode: 204 })
+      },
+    }
+    const coldTracker = createAppTracker(coldHost, {
+      sdkVersion: '1.0.0',
+      deviceIdFactory: () => `provisional-device-${++deviceCounter}`,
+      sessionIdFactory: () => 'cold-session',
+    })
+    coldTracker.init({ accountId: 'account', dataSourceId: 'source', idMapping: true })
+    coldTracker.track('system_info_fallback')
+    expect(await coldTracker.whenReady()).toBe(true)
+
+    storageReady = true
+    coldTracker.onAppLaunch({ path: 'pages/index/index', query: '' })
+    coldTracker.onAppShow({ path: 'pages/index/index', query: '' })
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+
+    expect(coldReceived.map(e => e.eventName ?? e.eventType)).toEqual([
+      'offline_cached',
+      'APP_CLOSED',
+      'VISIT',
+      'system_info_fallback',
+    ])
+    for (const event of coldReceived) {
+      expect(event.deviceId).toBe(originalDeviceId)
+      expect(event.userId).toBe('demo-user-001')
+      expect(event.userKey).toBe('demo-key')
+    }
+    expect(coldReceived.filter(e => typeof e.eventSequenceId === 'number').map(e => e.eventSequenceId)).toEqual([3, 4, 5])
+  })
+
+  it('冷启动微任务重试恢复与永久不可用降级均正常工作，且不阻塞当次会话上报', async () => {
+    const sharedStorage = new Map<string, string>()
+    const seed = app('android', 'normal', 'none', sharedStorage)
+    seed.tracker.init({ accountId: 'account', dataSourceId: 'source' })
+    await seed.tracker.whenReady()
+    seed.tracker.onAppShow({ path: 'pages/home', query: '' })
+    seed.tracker.setUserId('u-seed')
+    seed.tracker.track('seed_offline')
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+
+    let failedReads = 0
+    const retryReceived: ProtocolEvent[] = []
+    const retryTracker = createAppTracker({
+      getStorageSync: key => {
+        if (failedReads < 4) { failedReads += 1; throw new Error('transient') }
+        return sharedStorage.get(key)
+      },
+      setStorageSync: (key, value) => { sharedStorage.set(key, value) },
+      removeStorageSync: key => { sharedStorage.delete(key) },
+      getDeviceInfo: () => ({ platform: 'android' }),
+      getSystemInfoSync: () => ({ deviceOrientation: 'portrait' }),
+      getAppBaseInfo: () => ({ appVersion: '1.0.0', packageName: 'app.recovery' }),
+      getNetworkType: options => { options.success({ networkType: 'wifi' }) },
+      request: options => { retryReceived.push(...JSON.parse(options.data) as ProtocolEvent[]); options.success({ statusCode: 204 }) },
+    }, { sdkVersion: '0.1.0', deviceIdFactory: () => 'unused-device', sessionIdFactory: () => 'retry-session' })
+    retryTracker.init({ accountId: 'account', dataSourceId: 'source' })
+    expect(await retryTracker.whenReady()).toBe(true)
+    retryTracker.onAppLaunch({ path: 'pages/home', query: '' })
+    retryTracker.onAppShow({ path: 'pages/home', query: '' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(retryReceived.every(e => e.deviceId === 'recovery-device')).toBe(true)
+    expect(retryReceived.at(-1)).toMatchObject({ eventType: 'VISIT', userId: 'u-seed', eventSequenceId: 3 })
+
+    const brokenReceived: ProtocolEvent[] = []
+    const brokenTracker = createAppTracker({
+      getStorageSync: () => { throw new Error('permanently_blocked') },
+      setStorageSync: () => { throw new Error('permanently_blocked') },
+      removeStorageSync: () => { throw new Error('permanently_blocked') },
+      getDeviceInfo: () => ({ platform: 'android' }),
+      getSystemInfoSync: () => ({ deviceOrientation: 'portrait' }),
+      getAppBaseInfo: () => ({ appVersion: '1.0.0', packageName: 'app.recovery' }),
+      getNetworkType: options => { options.success({ networkType: 'wifi' }) },
+      request: options => { brokenReceived.push(...JSON.parse(options.data) as ProtocolEvent[]); options.success({ statusCode: 204 }) },
+    }, { sdkVersion: '0.1.0', deviceIdFactory: () => 'fallback-device', sessionIdFactory: () => 'fallback-session' })
+    brokenTracker.init({ accountId: 'account', dataSourceId: 'source' })
+    expect(await brokenTracker.whenReady()).toBe(true)
+    brokenTracker.onAppShow({ path: 'pages/home', query: '' })
+    brokenTracker.track('memory_only_event')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(brokenReceived.map(e => e.eventName ?? e.eventType)).toEqual(['VISIT', 'memory_only_event'])
+    expect(brokenReceived[0]?.deviceId).toBe('fallback-device')
+  })
+})

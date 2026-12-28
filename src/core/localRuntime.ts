@@ -3,12 +3,14 @@ import { BootstrapBuffer, hydrateTrackerState, TrackerEventGate, type TrackerInt
 import { DEFAULT_SERVER_URL, type GioInitOptions, type ResolvedGioConfig } from '../constants/config.js'
 import { asRecord as record } from '../utils/tools.js'
 import { APP_QUEUE_PERSIST_DELAY_MS, IdentityPersistence, type DeviceIdFactory, MetaPersistence, QueuePersistence, SessionPersistence, storageKeys } from './storage/index.js'
+import { StorageRecoveryCoordinator } from './storage/recovery.js'
+import { NetworkCoordinator } from './networkCoordinator.js'
 import { assignedDeviceId, updateIdentity, type Identity, LocationState, SessionManager, type SessionIdFactory } from './userStore.js'
 import { readLegacyMiniProgramIdentity, type LegacyIdentityPort } from './storage/legacyIdentity.js'
 import { embeddedGioInfo } from '../plugins/gioHybridAdapter/info.js'
 import { NativeIdentifierState, supportedNativeIdentifierFields, type NativeIdentifiersPort } from '../plugins/gioNativeIdentifiers/index.js'
 import { PageStore, type PageLoadInput, type PageOrientation, PageLifecycle } from './dataStore/page.js'
-import type { ClockPort, LoggerPort, MiniProgramTarget, NetworkPort, NetworkState, StoragePort, SystemContextPort, TimezonePort, TransportPort } from '../types/index.js'
+import type { ClockPort, LoggerPort, MiniProgramTarget, NetworkPort, StoragePort, SystemContextPort, TimezonePort, TransportPort } from '../types/index.js'
 import { buildAppEvent, buildMiniProgramEvent, isValidCustomEventName, normalizeAttributes, type ProtocolEvent } from './dataStore/protocol.js'
 import { APP_QUEUE_LIMITS, APP_QUEUE_RETENTION_MS, EventQueue } from './queue.js'
 import { AppLifecycle, type AppEntrySnapshot } from './dataStore/app.js'
@@ -18,8 +20,6 @@ import { AutoTrackDispatcher } from '../plugins/gioEventAutoTracking/index.js'
 import { appCapabilityProfile, miniProgramCapabilityProfile, type AutoTrackCapabilityProfile } from '../constants/platform.js'
 
 declare const __GIO_AUTOTRACK_VERIFICATION__: boolean
-
-const APP_NETWORK_RECOVERY_INTERVAL_MS = 2_000
 
 export type LocalTrackerRuntimeDependencies = Readonly<{
   target?: MiniProgramTarget
@@ -56,13 +56,10 @@ type RuntimeState = Readonly<{
   pages: PageStore
   autoTrackProfile: AutoTrackCapabilityProfile | null
   uploader: Uploader | null
-  /** 合并网络刷新请求，可要求在当前查询后补一次新读取。 */
-  refreshNetwork: (requireFresh?: boolean) => void
-  /** 仅当前台存在明确断网的 App 缓存时保留一次网络恢复检查。 */
-  scheduleNetworkRecovery: () => void
+  networkCoordinator: NetworkCoordinator
   platform: string
   domain: string
-  newDevice: boolean
+  newDevice: { value: boolean }
   nativeIdentifiers: NativeIdentifierState | null
 }>
 
@@ -70,6 +67,7 @@ type RuntimeState = Readonly<{
 export class LocalTrackerRuntime {
   private readonly lifecycle: TrackerLifecycle
   private readonly gate: TrackerEventGate
+  private readonly storageRecovery = new StorageRecoveryCoordinator()
   private state: RuntimeState | null = null
   private bootstrapFailed = false
   private appShown = false
@@ -127,6 +125,7 @@ export class LocalTrackerRuntime {
     this.bootstrapFailed = false
     this.awaitingInitialConsent = !result.config.dataCollect
     this.awaitingIdentify = result.config.forceLogin === true
+    this.storageRecovery.reset()
     this.hydration = this.hydrate(result.config).catch(() => {
       this.bootstrapFailed = true
       this.lifecycle.markFailed()
@@ -216,6 +215,7 @@ export class LocalTrackerRuntime {
       this.log('warn', '[GrowingIO]: userKey ignored because idMapping is disabled')
     }
     if (!this.updateIdentity(update.identity)) return false
+    this.storageRecovery.markIdentityMutated('user')
     // 首次显示之前只保存身份，不能为早期 A→B 创建无入口的 VISIT 或使用历史会话。
     if (!this.appShown) return true
     const transition = state.sessions.onUserIdChange(previous.userId ?? previous.lastUserId, update.identity.userId)
@@ -249,6 +249,7 @@ export class LocalTrackerRuntime {
     // 改写设备身份必须整体成功，任一事件超出预算都保持原队列。
     if (!state.queue.restore(entries, true)) return false
     this.updateIdentity({ ...state.identity.value, deviceId })
+    this.storageRecovery.markIdentityMutated('deviceId')
     this.awaitingIdentify = false
     this.persistAfterEvent()
     return true
@@ -264,7 +265,7 @@ export class LocalTrackerRuntime {
     return embeddedGioInfo({ collecting: config.dataCollect, appId: config.miniprogram?.appId ?? state.domain,
       accountId: config.accountId, dataSourceId: config.dataSourceId, platform: state.platform,
       sessionId: session, identity: state.identity.value, idMapping: config.idMapping,
-      newDevice: state.newDevice && session !== null && session === this.firstDeviceSession })
+      newDevice: state.newDevice.value && session !== null && session === this.firstDeviceSession })
   }
 
   /** 切换采集同意状态；恢复时必须接纳会话重建意图，否则保持关闭。 */
@@ -346,12 +347,19 @@ export class LocalTrackerRuntime {
     return this.submitLifecycle('page-title', { instanceId, title })
   }
 
-  /** 恢复各类持久状态并装配会话、页面、事件和上传组件，全部就绪后回放暂存调用。 */
+  /** 按平台配置构造事件队列实例，冷启动与延迟恢复共用一致的容量和过期策略。 */
+  private createEventQueue(config: ResolvedGioConfig): EventQueue {
+    return new EventQueue(
+      config.miniprogram === undefined ? APP_QUEUE_LIMITS : undefined,
+      config.miniprogram === undefined ? buildAppEvent : buildMiniProgramEvent,
+      config.miniprogram === undefined ? { maxAgeMs: APP_QUEUE_RETENTION_MS, now: () => this.dependencies.clock.now() } : undefined,
+    )
+  }
+
+  /** 恢复各类持久状态并装配会话、页面、事件、网络与上传组件，全部就绪后回放暂存调用。 */
   private async hydrate(config: NonNullable<ReturnType<TrackerLifecycle['config']>>): Promise<void> {
     const keys = storageKeys(config.dataSourceId, config.miniprogram === undefined ? undefined : { ...config.miniprogram, accountId: config.accountId })
-    const queue = new EventQueue(config.miniprogram === undefined ? APP_QUEUE_LIMITS : undefined,
-      config.miniprogram === undefined ? buildAppEvent : buildMiniProgramEvent,
-      config.miniprogram === undefined ? { maxAgeMs: APP_QUEUE_RETENTION_MS, now: () => this.dependencies.clock.now() } : undefined)
+    const queue = this.createEventQueue(config)
     const migration = config.legacyMiniProgramIdentity
     const identityPersistence = new IdentityPersistence(this.dependencies.storage, keys.identity, config.dataSourceId, this.dependencies.deviceIdFactory,
       migration === undefined || this.dependencies.legacyIdentity === undefined ? undefined
@@ -367,15 +375,10 @@ export class LocalTrackerRuntime {
         delayMs: APP_QUEUE_PERSIST_DELAY_MS,
       } : undefined) : null
     const hydrated = await hydrateTrackerState({
-      /** 恢复当前数据源的设备与登录身份。 */
       hydrateIdentity: () => identityPersistence.hydrate(),
-      /** 恢复历史会话记录，等待真实生命周期确定是否续用。 */
       hydrateSession: () => sessionPersistence?.hydrate() ?? Promise.resolve({ snapshot: null, source: 'missing' }),
-      /** 独立恢复全局序号，避免身份或会话损坏导致编号重置。 */
       hydrateMeta: () => metaPersistence.hydrate(),
-      /** 恢复并校验缓存队列，拒绝损坏或超限的快照。 */
       hydrateQueue: () => queuePersistence?.hydrate(queue) ?? Promise.resolve('missing'),
-      /** 读取当前配置对应的宿主系统上下文。 */
       loadSystemContext: () => this.systemContext(config).load(),
     })
     if (!hydrated.ok) {
@@ -384,31 +387,38 @@ export class LocalTrackerRuntime {
       this.log('error', '[GrowingIO]：SDK初始化失败，可修正宿主环境后再次调用 init!')
       return
     }
+
+    const retried = await this.storageRecovery.retryUnavailableHydration({
+      identity: hydrated.state.identity,
+      session: hydrated.state.session,
+      meta: hydrated.state.meta as import('./storage/index.js').MetaHydration,
+      queue: hydrated.state.queue,
+    }, { identityPersistence, sessionPersistence, metaPersistence, queuePersistence, queue })
+
     if (config.miniprogram !== undefined && hydrated.state.systemContext.appVersion === '') this.log('warn', '[GrowingIO]: mini-program appVersion unavailable')
     // 包名读取失败时事件省略 domain；鸿蒙 uni 未提供 bundleName 时无 JS 兜底，需明确提示接入方。
     if (config.miniprogram === undefined && hydrated.state.systemContext.domain === '') {
       this.log('warn', `[GrowingIO]: app domain unavailable on ${hydrated.state.systemContext.platform}, events will omit domain`)
     }
 
-    const sessions = new SessionManager(config.sessionPolicy, this.dependencies.sessionIdFactory, hydrated.state.session.snapshot,
-      hydrated.state.identity.identity.lastUserId ?? hydrated.state.identity.identity.userId)
+    const sessions = new SessionManager(config.sessionPolicy, this.dependencies.sessionIdFactory, retried.session.snapshot,
+      retried.identity.identity.lastUserId ?? retried.identity.identity.userId)
     // 队列和序号分别落盘，异常退出可能只保存其中一个；不能复用已分配给缓存事件的序号。
-    const restoredSequence = queue.snapshot().reduce((largest, entry) => typeof entry.event.eventSequenceId === 'number'
-      ? Math.max(largest, entry.event.eventSequenceId) : largest, hydrated.state.meta.snapshot.eventSequenceId)
+    const restoredSequence = Math.max(retried.meta.snapshot.eventSequenceId, queue.maxEventSequenceId())
     // 先恢复已分配序号，再清理到期缓存；重启不能续期，也不能复用过期事件的序号。
     const sequence = new EventSequence(restoredSequence)
+    this.storageRecovery.configureAfterHydration(retried, sessionPersistence !== null, queuePersistence !== null, restoredSequence)
     if (queue.pruneExpired().length > 0) {
-      await metaPersistence.persist(sequence.current())
-      void queuePersistence?.persist(queue)
+      if (this.storageRecovery.canWrite('meta')) await metaPersistence.persist(sequence.current())
+      if (this.storageRecovery.canWrite('queue')) void queuePersistence?.persist(queue)
     }
-    for (const entry of queue.snapshot()) this.restoredRequests.add(entry.requestId)
+    for (const requestId of queue.requestIds()) this.restoredRequests.add(requestId)
     const location = new LocationState()
-    const identity = { value: hydrated.state.identity.identity }
+    const identity = { value: retried.identity.identity }
     if (!config.idMapping && identity.value.userKey !== null) {
       identity.value = { ...identity.value, userKey: null }
-      await identityPersistence.persist(identity.value)
+      if (this.storageRecovery.canWrite('identity')) await identityPersistence.persist(identity.value)
     }
-    let networkState: NetworkState = hydrated.state.systemContext.networkState
     const pages = new PageStore()
     const nativePlugin = this.lifecycle.registeredPlugins().find(plugin => plugin.name === 'gioNativeIdentifiers')
     const appPlatform = hydrated.state.systemContext.platform as import('../types/index.js').AppPlatform
@@ -418,21 +428,30 @@ export class LocalTrackerRuntime {
       // 已注册插件但当前平台读取不到任何声明字段（如鸿蒙，或 Android 只声明了 idfa），不能静默无效。
       this.log('warn', `[GrowingIO]: gioNativeIdentifiers has no readable fields on ${appPlatform}`)
     }
+    let uploader: Uploader | null = null
+    const networkCoordinator = new NetworkCoordinator({
+      network: this.dependencies.network,
+      scheduler: this.dependencies.upload?.runtime,
+      initialState: hydrated.state.systemContext.networkState,
+      enableRecoveryPolling: config.miniprogram === undefined,
+      canPollRecovery: () => this.foreground && !this.awaitingIdentify && queue.size() > 0,
+      onReconnect: () => uploader?.retryNow(),
+      onNetworkUpdate: () => uploader?.schedule(),
+    })
     const composer = new EventComposer(
       config, hydrated.state.systemContext, () => identity.value, sessions, sequence, queue,
-      this.dependencies.clock, this.dependencies.timezone, location, () => networkState, () => pages.current(), () => nativeIdentifiers?.current() ?? {},
+      this.dependencies.clock, this.dependencies.timezone, location, () => networkCoordinator.current(), () => pages.current(), () => nativeIdentifiers?.current() ?? {},
     )
     const page = new PageLifecycle({
       pages,
       composer,
       clock: this.dependencies.clock,
       orientation: this.dependencies.orientation,
-      /** 同时检查当前开关和正在回放意图的采集状态。 */
       canCollect: () => this.collecting(),
       entryReferral: () => this.state?.app.pageReferral() ?? null,
     })
     const dispatcher = new EventDispatcher(composer, () => pages.current())
-    const uploader = this.dependencies.upload === undefined ? null : new Uploader(
+    uploader = this.dependencies.upload === undefined ? null : new Uploader(
       queue,
       this.dependencies.upload.transport,
       this.dependencies.upload.runtime,
@@ -440,13 +459,13 @@ export class LocalTrackerRuntime {
       config.accountId,
       (drop) => this.log('warn', `[GrowingIO]: upload dropped (${drop.reason})`),
       () => {
-        if (!this.awaitingIdentify) queuePersistence?.request(queue)
-        scheduleNetworkRecovery()
+        if (!this.awaitingIdentify && this.storageRecovery.canWrite('queue')) queuePersistence?.request(queue)
+        networkCoordinator.scheduleRecovery()
       },
       config.debug ? (events) => this.debugEvents(events) : undefined,
-      () => !this.awaitingInitialConsent && !this.awaitingIdentify && this.dependencies.network?.isConnected() !== false,
+      () => !this.awaitingInitialConsent && !this.awaitingIdentify && !this.storageRecovery.isHoldingUpload() && this.dependencies.network?.isConnected() !== false,
       config.miniprogram?.uploadIntervalMs ?? 0,
-      () => { if (config.miniprogram === undefined) refreshNetwork(true) },
+      () => { if (config.miniprogram === undefined) networkCoordinator.refresh(true) },
       // App 持久队列对可恢复失败退避重试，小程序内存队列维持有限重试。
       config.miniprogram === undefined ? 'retain' : 'bounded',
     )
@@ -455,81 +474,17 @@ export class LocalTrackerRuntime {
       sessions,
       composer,
       clock: this.dependencies.clock,
-      /** 同时检查当前开关和正在回放意图的采集状态。 */
       canCollect: () => this.collecting(),
-      /** 读取当前可见页面，供关闭事件补充页面上下文。 */
       currentPage: () => pages.current(),
-      /** 仅在存在快照时尽力保存会话。 */
       persistSession: (snapshot) => { if (snapshot !== null) void sessionPersistence?.persist(snapshot) },
-      /** 后台切换时尽力刷新队列，不阻塞宿主生命周期。 */
       forceFlush: () => { if (uploader !== null) void uploader.forceFlush() },
     })
-    let connected = this.dependencies.network?.isConnected()
-    let networkRevision = 0
-    let recoveryPending = false
-    let recoveryTimer: unknown
-    const scheduler = this.dependencies.upload?.runtime
-    /** 用一个可取消的定时器弥补宿主未送达的联网通知，不在后台或空队列时轮询。 */
-    const scheduleNetworkRecovery = (): void => {
-      const needed = config.miniprogram === undefined && this.foreground && !this.awaitingIdentify
-        && queue.size() > 0 && this.dependencies.network?.isConnected() === false
-      if (!needed) {
-        if (recoveryPending) scheduler?.clearTimeout(recoveryTimer)
-        recoveryPending = false
-        return
-      }
-      if (recoveryPending || scheduler === undefined) return
-      recoveryPending = true
-      recoveryTimer = scheduler.setTimeout(() => {
-        recoveryPending = false
-        refreshNetwork(true)
-        scheduleNetworkRecovery()
-      }, APP_NETWORK_RECOVERY_INTERVAL_MS)
-    }
-    /** 应用最新网络状态并优先保护通知版本，恢复连接时重新派发待传事件。 */
-    const updateNetwork = (next: NetworkState): void => {
-      networkRevision++
-      networkState = next
-      // cellular/unknown 也可能明确联网；由独立连接状态决定能否恢复上传。
-      const nextConnected = this.dependencies.network?.isConnected()
-      if (connected === false && nextConnected !== false) uploader?.retryNow()
-      else uploader?.schedule()
-      connected = nextConnected
-      scheduleNetworkRecovery()
-    }
-    let readingNetwork = false
-    let refreshPending = false
-    /** 合并并发网络查询；前台期间要求的新读取不会被旧查询吞掉。 */
-    const refreshNetwork = (requireFresh = false): void => {
-      const network = this.dependencies.network
-      if (network === undefined) return
-      if (readingNetwork) {
-        // 启动阶段可共用首次查询；后续回前台需要新的网络读取。
-        refreshPending ||= requireFresh
-        return
-      }
-      readingNetwork = true
-      const revision = networkRevision
-      /** 仅在没有更新宿主通知时应用查询结果，避免旧数据覆盖新连接状态。 */
-      const applyReading = (next: NetworkState): void => {
-        // 宿主网络通知可能在查询完成后、Promise 回调执行前到达。
-        if (revision === networkRevision) updateNetwork(next)
-      }
-      void network.current().then(applyReading).catch(() => applyReading('UNKNOWN')).finally(() => {
-        readingNetwork = false
-        if (refreshPending) {
-          refreshPending = false
-          refreshNetwork()
-        }
-      })
-    }
-    this.dependencies.network?.subscribe(updateNetwork)
-    refreshNetwork()
+    networkCoordinator.start()
     this.state = {
       identity, identityPersistence, sessionPersistence, metaPersistence, queuePersistence, queue, sequence, sessions, location,
-      app: appWithFlush, page, dispatcher, pages, uploader, refreshNetwork, scheduleNetworkRecovery,
+      app: appWithFlush, page, dispatcher, pages, uploader, networkCoordinator,
       platform: hydrated.state.systemContext.platform, domain: hydrated.state.systemContext.domain,
-      newDevice: hydrated.state.identity.source === 'generated' || hydrated.state.identity.source === 'corrupt',
+      newDevice: { value: retried.identity.source === 'generated' || retried.identity.source === 'corrupt' },
       nativeIdentifiers,
       autoTrackProfile: this.dependencies.autoTrackProfile ?? (config.miniprogram === undefined
         ? appCapabilityProfile(hydrated.state.systemContext.platform, typeof __GIO_AUTOTRACK_VERIFICATION__ !== 'undefined' && __GIO_AUTOTRACK_VERIFICATION__ === true)
@@ -630,7 +585,7 @@ export class LocalTrackerRuntime {
       case 'app-show': {
         const shown = state.app.onShow(payload as AppEntrySnapshot, intent.observedAt)
         emitted = shown.visitQueued
-        state.refreshNetwork(this.appShown)
+        state.networkCoordinator.refresh(this.appShown)
         this.appShown = true
         this.foreground = true
         if (this.firstDeviceSession === null && this.collecting()) this.firstDeviceSession = state.sessions.current()?.sessionId ?? null
@@ -691,7 +646,7 @@ export class LocalTrackerRuntime {
     const previous = state.identity.value
     if (previous.deviceId === identity.deviceId && previous.userId === identity.userId && previous.userKey === identity.userKey && previous.lastUserId === identity.lastUserId) return true
     state.identity.value = identity
-    void state.identityPersistence.persist(identity)
+    if (this.storageRecovery.canWrite('identity')) void state.identityPersistence.persist(identity)
     return true
   }
 
@@ -706,17 +661,41 @@ export class LocalTrackerRuntime {
     this.persistAfterEvent()
   }
 
-  /** 合并保存队列并保存序号快照，再立即尝试上传；immediate 用于进入后台，持久化失败不阻塞主调用。 */
+  /** 合并保存队列并保存序号快照，再立即尝试上传；不可用恢复前禁止用占位状态覆盖磁盘。 */
   private persistAfterEvent(immediate = false): void {
     const state = this.state
-    if (state === null) return
-    if (!this.awaitingIdentify) {
+    const config = this.lifecycle.config()
+    if (state === null || config === null) return
+    if (this.storageRecovery.hasPending()) {
+      void this.storageRecovery.recoverIfNeeded({
+        config,
+        identity: state.identity,
+        newDevice: state.newDevice,
+        identityPersistence: state.identityPersistence,
+        sessionPersistence: state.sessionPersistence,
+        metaPersistence: state.metaPersistence,
+        queuePersistence: state.queuePersistence,
+        queue: state.queue,
+        sequence: state.sequence,
+        sessions: state.sessions,
+        restoredRequests: this.restoredRequests,
+        awaitingIdentify: this.awaitingIdentify,
+        createDiskQueue: () => this.createEventQueue(config),
+        onRecovered: () => {
+          state.uploader?.schedule()
+          state.networkCoordinator.scheduleRecovery()
+        },
+      }, immediate)
+    }
+    if (!this.awaitingIdentify && this.storageRecovery.canWrite('queue')) {
       if (immediate) void state.queuePersistence?.flush(state.queue)
       else state.queuePersistence?.request(state.queue)
     }
-    void state.metaPersistence.persist(state.sequence.current())
+    if (this.storageRecovery.canWrite('meta')) {
+      void state.metaPersistence.persist(state.sequence.current())
+    }
     state.uploader?.schedule()
-    state.scheduleNetworkRecovery()
+    state.networkCoordinator.scheduleRecovery()
   }
 
   /** 沿用小程序 SDK 的生命周期诊断形式，协议事件 JSON 仅在实际派发时输出。 */
