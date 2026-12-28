@@ -271,7 +271,11 @@ export class Uploader {
   /** 构建并派发一个批次，按权威结果删除、延迟重试或保留离线事件，并释放对应资源。 */
   private dispatch(claimed: readonly QueueEntry[], attempt: number): void {
     this.pruneExpired()
-    const batch = claimed.filter(entry => this.queue.has(entry.requestId))
+    const batch: QueueEntry[] = []
+    for (const entry of claimed) {
+      const latest = this.queue.entryOf(entry.requestId)
+      if (latest !== null) batch.push(latest)
+    }
     if (batch.length === 0) return
     const requestResult = buildCollectorRequest(this.serverUrl, this.accountId, batch.map((entry) => entry.event), this.runtime.now())
     const requestIds = batch.map((entry) => entry.requestId)

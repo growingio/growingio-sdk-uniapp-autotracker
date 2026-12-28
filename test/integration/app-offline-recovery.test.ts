@@ -496,4 +496,198 @@ describe('离线强杀与冷启动存储桥延迟就绪恢复', () => {
     expect(brokenReceived.map(e => e.eventName ?? e.eventType)).toEqual(['VISIT', 'memory_only_event'])
     expect(brokenReceived[0]?.deviceId).toBe('fallback-device')
   })
+
+  it('init 期间暂存 onAppLaunch 且存储延迟到 onShow 前才恢复时，不提前释放上传门控且不泄漏临时身份', async () => {
+    const sharedStorage = new Map<string, string>()
+    const seed = app('ios', 'normal', 'none', sharedStorage)
+    seed.tracker.init({ accountId: 'account', dataSourceId: 'source', idMapping: true })
+    await seed.tracker.whenReady()
+    seed.tracker.onAppShow({ path: 'pages/home', query: '' })
+    seed.tracker.setUserId('disk-user', 'disk-key')
+    seed.tracker.track('disk_offline_event')
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+    const diskDeviceId = seed.tracker.queuedEvents()[0]!.deviceId
+
+    let storageReady = false
+    const received: ProtocolEvent[] = []
+    const tracker = createAppTracker({
+      getStorageSync: key => {
+        if (!storageReady) throw new Error('bridge_not_ready')
+        return sharedStorage.get(key)
+      },
+      setStorageSync: (key, value) => {
+        if (!storageReady) throw new Error('bridge_not_ready')
+        sharedStorage.set(key, value)
+      },
+      removeStorageSync: key => { sharedStorage.delete(key) },
+      getDeviceInfo: () => ({ platform: 'ios' }),
+      getSystemInfoSync: () => ({ deviceOrientation: 'portrait' }),
+      getAppBaseInfo: () => ({ appVersion: '1.0.0', bundleId: 'app.recovery' }),
+      getNetworkType: options => { options.success({ networkType: 'wifi' }) },
+      request: options => {
+        received.push(...JSON.parse(options.data) as ProtocolEvent[])
+        options.success({ statusCode: 204 })
+      },
+    }, { sdkVersion: '1.0.0', deviceIdFactory: () => 'provisional-dev', sessionIdFactory: () => 'cold-session' })
+
+    // init 与同步 onAppLaunch 期间存储均不可用；gate.release 回放 onAppLaunch 后也不应提前放开上传门控
+    tracker.init({ accountId: 'account', dataSourceId: 'source', idMapping: true })
+    tracker.onAppLaunch({ path: 'pages/home', query: '' })
+    expect(await tracker.whenReady()).toBe(true)
+    await vi.advanceTimersByTimeAsync(0)
+
+    storageReady = true
+    tracker.onAppShow({ path: 'pages/home', query: '' })
+    tracker.track('after_show')
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+
+    expect(received.map(e => e.eventName ?? e.eventType)).toEqual(['VISIT', 'disk_offline_event', 'VISIT', 'after_show'])
+    expect(received.every(e => e.deviceId === diskDeviceId)).toBe(true)
+    expect(received.some(e => e.deviceId === 'provisional-dev')).toBe(false)
+    expect(tracker.queuedEvents()).toEqual([])
+  })
+
+  it('恢复期间已有在途请求返回 204 时，不丢弃磁盘离线事件且不重复发送在途业务事件', async () => {
+    const sharedStorage = new Map<string, string>()
+    const seed = app('ios', 'normal', 'none', sharedStorage)
+    seed.tracker.init({ accountId: 'account', dataSourceId: 'source' })
+    await seed.tracker.whenReady()
+    seed.tracker.onAppShow({ path: 'pages/home', query: '' })
+    seed.tracker.setUserId('disk-user')
+    seed.tracker.track('disk_offline_event')
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+    const diskDeviceId = seed.tracker.queuedEvents()[0]!.deviceId
+
+    let storageReady = false
+    const received: ProtocolEvent[] = []
+    const pendingRequests: Array<Parameters<AppRuntimeHost['request']>[0]> = []
+    const tracker = createAppTracker({
+      getStorageSync: key => {
+        if (!storageReady) throw new Error('bridge_not_ready')
+        return sharedStorage.get(key)
+      },
+      setStorageSync: (key, value) => {
+        if (!storageReady) throw new Error('bridge_not_ready')
+        sharedStorage.set(key, value)
+      },
+      removeStorageSync: key => { sharedStorage.delete(key) },
+      getDeviceInfo: () => ({ platform: 'ios' }),
+      getSystemInfoSync: () => ({ deviceOrientation: 'portrait' }),
+      getAppBaseInfo: () => ({ appVersion: '1.0.0', bundleId: 'app.recovery' }),
+      getNetworkType: options => { options.success({ networkType: 'wifi' }) },
+      request: options => {
+        pendingRequests.push(options)
+      },
+    }, { sdkVersion: '1.0.0', deviceIdFactory: () => 'provisional-dev', sessionIdFactory: () => 'cold-session' })
+
+    tracker.init({ accountId: 'account', dataSourceId: 'source' })
+    expect(await tracker.whenReady()).toBe(true)
+    // 存储仍不可用，首条 VISIT 触发方案 A 降级发出并在途挂起
+    tracker.onAppShow({ path: 'pages/home', query: '' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pendingRequests).toHaveLength(1)
+    const inFlightReq = pendingRequests.shift()!
+    const inFlightEvents = JSON.parse(inFlightReq.data) as ProtocolEvent[]
+    expect(inFlightEvents.map(e => e.eventType)).toEqual(['VISIT'])
+    expect(inFlightEvents[0]?.deviceId).toBe('provisional-dev')
+
+    // 在途请求尚未返回时存储恢复，新业务事件触发合并恢复
+    storageReady = true
+    tracker.track('after_storage_ready')
+    await vi.advanceTimersByTimeAsync(0)
+
+    // 先结算早先在途的 VISIT（204 成功），再结算恢复后派发的磁盘离线事件与新事件
+    received.push(...inFlightEvents)
+    inFlightReq.success({ statusCode: 204 })
+    while (pendingRequests.length > 0) {
+      const req = pendingRequests.shift()!
+      received.push(...JSON.parse(req.data) as ProtocolEvent[])
+      req.success({ statusCode: 204 })
+    }
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+
+    // 离线事件完整送达（含 seed 的 VISIT 与 disk_offline_event），本次会话的 VISIT 未被重发
+    expect(received.filter(e => e.eventName === 'disk_offline_event')).toHaveLength(1)
+    expect(received.filter(e => e.eventName === 'after_storage_ready')).toHaveLength(1)
+    expect(received.filter(e => e.eventType === 'VISIT')).toHaveLength(2)
+    expect(received.find(e => e.eventName === 'after_storage_ready')).toMatchObject({
+      deviceId: diskDeviceId,
+      userId: 'disk-user',
+      eventSequenceId: 4,
+    })
+    expect(tracker.queuedEvents()).toEqual([])
+    expect(JSON.parse(sharedStorage.get('gio:v1:source:queue:v1')!).entries).toEqual([])
+  })
+
+  it('恢复期间在途请求因断网失败转入重试时，重发使用恢复后的磁盘身份与顺移序号', async () => {
+    const sharedStorage = new Map<string, string>()
+    const seed = app('ios', 'normal', 'none', sharedStorage)
+    seed.tracker.init({ accountId: 'account', dataSourceId: 'source' })
+    await seed.tracker.whenReady()
+    seed.tracker.onAppShow({ path: 'pages/home', query: '' })
+    seed.tracker.setUserId('disk-user')
+    seed.tracker.track('disk_offline_event')
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+    const diskDeviceId = seed.tracker.queuedEvents()[0]!.deviceId
+
+    let storageReady = false
+    let networkType = 'wifi'
+    let listener: ((value: NetworkNotification) => void) | undefined
+    const received: ProtocolEvent[] = []
+    const pendingRequests: Array<Parameters<AppRuntimeHost['request']>[0]> = []
+    const tracker = createAppTracker({
+      getStorageSync: key => {
+        if (!storageReady) throw new Error('bridge_not_ready')
+        return sharedStorage.get(key)
+      },
+      setStorageSync: (key, value) => {
+        if (!storageReady) throw new Error('bridge_not_ready')
+        sharedStorage.set(key, value)
+      },
+      removeStorageSync: key => { sharedStorage.delete(key) },
+      getDeviceInfo: () => ({ platform: 'ios' }),
+      getSystemInfoSync: () => ({ deviceOrientation: 'portrait' }),
+      getAppBaseInfo: () => ({ appVersion: '1.0.0', bundleId: 'app.recovery' }),
+      getNetworkType: options => { options.success({ networkType }) },
+      onNetworkStatusChange: next => { listener = next },
+      request: options => {
+        if (networkType === 'none') { options.fail({ errMsg: 'request:fail offline' }); return }
+        pendingRequests.push(options)
+      },
+    }, { sdkVersion: '1.0.0', deviceIdFactory: () => 'provisional-dev', sessionIdFactory: () => 'cold-session' })
+
+    tracker.init({ accountId: 'account', dataSourceId: 'source' })
+    expect(await tracker.whenReady()).toBe(true)
+    tracker.onAppShow({ path: 'pages/home', query: '' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(pendingRequests).toHaveLength(1)
+    const inFlightReq = pendingRequests.shift()!
+
+    // 飞行中遇到断网 -> 在途 VISIT 进入 readyRetries
+    networkType = 'none'
+    listener?.({ networkType: 'none', isConnected: false })
+    inFlightReq.fail({ errMsg: 'request:fail offline' })
+
+    // 断网期间存储恢复，触发合并重写队列中的 VISIT（更新为磁盘身份与顺移序号 3）
+    storageReady = true
+    tracker.track('after_storage_ready')
+    await vi.advanceTimersByTimeAsync(0)
+
+    // 恢复联网，readyRetries 中的 VISIT 与磁盘队列全部发出
+    networkType = 'wifi'
+    listener?.({ networkType: 'wifi', isConnected: true })
+    while (pendingRequests.length > 0) {
+      const req = pendingRequests.shift()!
+      received.push(...JSON.parse(req.data) as ProtocolEvent[])
+      req.success({ statusCode: 204 })
+    }
+    await vi.advanceTimersByTimeAsync(APP_QUEUE_PERSIST_DELAY_MS)
+
+    expect(received.every(e => e.deviceId === diskDeviceId)).toBe(true)
+    expect(received.some(e => e.deviceId === 'provisional-dev')).toBe(false)
+    expect(received.filter(e => e.eventName === 'disk_offline_event')).toHaveLength(1)
+    expect(received.filter(e => e.eventName === 'after_storage_ready')).toHaveLength(1)
+    expect(received.map(e => e.eventSequenceId).sort((a, b) => (a ?? 0) - (b ?? 0))).toEqual([1, 2, 3, 4])
+    expect(tracker.queuedEvents()).toEqual([])
+  })
 })

@@ -155,6 +155,14 @@ export class EventQueue {
     return this.encoded.has(requestId)
   }
 
+  /** 按请求标识读取事件最新副本，供延迟重试获取恢复重写后的载荷；不在队列时返回 null。 */
+  public entryOf(requestId: string): QueueEntry | null {
+    const encoded = this.encoded.get(requestId)
+    if (encoded === undefined) return null
+    const entry = this.entries.find(item => item.requestId === requestId)
+    return entry === undefined ? null : { ...entry, event: cloneEvent(encoded.json)! }
+  }
+
   /** 依次校验事件和队列容量，成功后以独立 JSON 副本入队并分配请求标识。 */
   public enqueue(event: ProtocolEvent): EnqueueResult {
     const serialized = serializedEvent(event)
@@ -290,8 +298,9 @@ export class EventQueue {
    * 严格校验后按条恢复：无效或重复标识的条目单独丢弃，超出容量时保留最新事件。
    * 只有存在输入但没有任何条目可恢复时返回 false，并保留现有队列。
    * strict 用于运行期整体改写（如 identify）：任一条目无法保留即返回 false，现有队列不变。
+   * preserveClaimed 用于运行期无损合并：保留仍在队列中的在途占用状态且不回退请求编号。
    */
-  public restore(entries: readonly QueueEntry[], strict = false): boolean {
+  public restore(entries: readonly QueueEntry[], strict = false, preserveClaimed = false): boolean {
     this.restoreDropped = 0
     if (!Array.isArray(entries)) return false
     const seen = new Set<string>()
@@ -316,6 +325,7 @@ export class EventQueue {
     const kept = parsed.slice(first)
     this.restoreDropped = entries.length - kept.length
     if ((entries.length > 0 && kept.length === 0) || (strict && this.restoreDropped > 0)) return false
+    const preservedClaimed = preserveClaimed ? new Set(this.claimed) : null
     this.entries.length = 0
     this.encoded.clear()
     let largestRequestNumber = 0
@@ -331,7 +341,15 @@ export class EventQueue {
     this.advanceMutationRevision()
     this.nextExpiryAt = kept.length === 0 ? Infinity : -Infinity
     this.claimed.clear()
-    this.nextRequestNumber = largestRequestNumber === Number.MAX_SAFE_INTEGER ? 1 : largestRequestNumber + 1
+    if (preservedClaimed !== null) {
+      for (const requestId of preservedClaimed) {
+        if (this.encoded.has(requestId)) this.claimed.add(requestId)
+      }
+    }
+    const nextFromRestored = largestRequestNumber === Number.MAX_SAFE_INTEGER ? 1 : largestRequestNumber + 1
+    this.nextRequestNumber = preserveClaimed && largestRequestNumber !== Number.MAX_SAFE_INTEGER && this.nextRequestNumber > nextFromRestored
+      ? this.nextRequestNumber
+      : nextFromRestored
     return true
   }
 
@@ -351,13 +369,13 @@ export class EventQueue {
     return largest
   }
 
-  /** 生成不与当前队列冲突的标识，到达安全整数上限后循环寻找空位。 */
-  private allocateRequestId(): string {
+  /** 生成不与当前队列及额外排除集合冲突的标识，到达安全整数上限后循环寻找空位。 */
+  public allocateRequestId(exclude?: ReadonlySet<string>): string {
     let requestId: string
     do {
       requestId = `q${this.nextRequestNumber}`
       this.nextRequestNumber = this.nextRequestNumber === Number.MAX_SAFE_INTEGER ? 1 : this.nextRequestNumber + 1
-    } while (this.encoded.has(requestId))
+    } while (this.encoded.has(requestId) || (exclude?.has(requestId) ?? false))
     return requestId
   }
 

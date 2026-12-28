@@ -51,6 +51,7 @@ export class StorageRecoveryCoordinator {
   private unrecovered = { identity: false, session: false, meta: false, queue: false }
   private holdingUpload = false
   private inFlight: Promise<void> | null = null
+  private pendingImmediate = false
   private baseSequence = 0
   private sessionMutations = { deviceId: false, user: false }
 
@@ -59,6 +60,7 @@ export class StorageRecoveryCoordinator {
     this.unrecovered = { identity: false, session: false, meta: false, queue: false }
     this.holdingUpload = false
     this.inFlight = null
+    this.pendingImmediate = false
     this.baseSequence = 0
     this.sessionMutations = { deviceId: false, user: false }
   }
@@ -117,9 +119,9 @@ export class StorageRecoveryCoordinator {
     return this.unrecovered.identity || this.unrecovered.session || this.unrecovered.meta || this.unrecovered.queue
   }
 
-  /** 关键身份、序号或队列尚未完成恢复前暂缓上传，避免以临时 deviceId 或重置序号发出事件。 */
+  /** 关键身份、序号或队列尚未完成首次事件探活恢复，或当前正在执行异步恢复探活时暂缓上传。 */
   public isHoldingUpload(): boolean {
-    return this.holdingUpload
+    return this.holdingUpload || this.inFlight !== null
   }
 
   /** 记录本会话主动修改过的身份维度，恢复合并时保留用户最新调用结果。 */
@@ -130,16 +132,32 @@ export class StorageRecoveryCoordinator {
   /** 探活并无损合并先前不可用的身份、会话、序号与离线队列；并发调用共享同一次探活。 */
   public recoverIfNeeded(deps: StorageRecoveryDeps, immediate = false): Promise<void> {
     if (!this.hasPending()) return Promise.resolve()
+    this.pendingImmediate ||= immediate
     if (this.inFlight !== null) return this.inFlight
-    this.inFlight = this.runRecovery(deps, immediate).finally(() => {
-      this.holdingUpload = false
-      this.inFlight = null
-    })
-    return this.inFlight
+    const run = async (): Promise<void> => {
+      let active = false
+      try {
+        const hadEvents = deps.queue.size() > 0
+        await this.runRecovery(deps, hadEvents)
+        if (!hadEvents && deps.queue.size() > 0 && this.hasPending()) {
+          await this.runRecovery(deps, true)
+        }
+      } finally {
+        active = this.inFlight === promise
+        if (active) {
+          this.inFlight = null
+          this.pendingImmediate = false
+        }
+      }
+      if (active) deps.onRecovered()
+    }
+    const promise = run()
+    this.inFlight = promise
+    return promise
   }
 
-  /** 执行单轮探活与合并，结束后释放上传门控并补写已解锁的持久状态。 */
-  private async runRecovery(deps: StorageRecoveryDeps, immediate: boolean): Promise<void> {
+  /** 执行单轮探活与合并；仅当关键状态全部恢复或本次探活启动时已有待发事件才释放上传门控。 */
+  private async runRecovery(deps: StorageRecoveryDeps, hadEventsAtStart: boolean): Promise<void> {
     const wantIdentity = this.unrecovered.identity
     const wantSession = this.unrecovered.session && deps.sessionPersistence !== null
     const wantMeta = this.unrecovered.meta
@@ -228,29 +246,37 @@ export class StorageRecoveryCoordinator {
         const rebuilt = buildEvent(entry.event.eventType, { ...entry.event, deviceId: nextDeviceId, ...userPatch, ...sequencePatch }, true)
         return { entry: rebuilt.ok ? { ...entry, event: rebuilt.event } : entry, fromDisk: false }
       })
+      const allocatedIds = new Set(rewrittenCurrent.map((item) => item.entry.requestId))
       const mergedItems = [
-        ...prependedEntries.map((entry) => ({ entry, fromDisk: true })),
+        ...prependedEntries.map((entry) => {
+          const requestId = deps.queue.allocateRequestId(allocatedIds)
+          allocatedIds.add(requestId)
+          return {
+            entry: { requestId, event: entry.event, retryCount: entry.retryCount },
+            fromDisk: true,
+          }
+        }),
         ...rewrittenCurrent,
       ]
-      const renumbered = mergedItems.map((item, index) => ({
-        requestId: `q${index + 1}`,
-        event: item.entry.event,
-        retryCount: item.entry.retryCount,
-      }))
-      if (deps.queue.restore(renumbered)) {
+      if (deps.queue.restore(mergedItems.map((item) => item.entry), false, true)) {
         deps.restoredRequests.clear()
-        mergedItems.forEach((item, index) => {
-          if (item.fromDisk && deps.queue.has(`q${index + 1}`)) deps.restoredRequests.add(`q${index + 1}`)
-        })
+        for (const item of mergedItems) {
+          if (item.fromDisk && deps.queue.has(item.entry.requestId)) {
+            deps.restoredRequests.add(item.entry.requestId)
+          }
+        }
       }
     }
 
-    this.holdingUpload = false
+    const criticalPending = this.unrecovered.identity || this.unrecovered.meta || this.unrecovered.queue
+    if (!criticalPending || hadEventsAtStart) {
+      this.holdingUpload = false
+    }
+    const flushNow = this.pendingImmediate || droppedFromDisk || prependedEntries.length > 0
     if (!this.unrecovered.meta) void deps.metaPersistence.persist(deps.sequence.current())
     if (!deps.awaitingIdentify && !this.unrecovered.queue && (prependedEntries.length > 0 || droppedFromDisk || deps.queue.size() > 0)) {
-      if (immediate || droppedFromDisk || prependedEntries.length > 0) void deps.queuePersistence?.flush(deps.queue)
+      if (flushNow) void deps.queuePersistence?.flush(deps.queue)
       else deps.queuePersistence?.request(deps.queue)
     }
-    deps.onRecovered()
   }
 }
