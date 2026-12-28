@@ -1,4 +1,7 @@
 import type { StorageArea, StoragePort, StorageRead, StorageWrite, TransportHandle, TransportPort, TransportRequest, TransportResult } from '../types/index.js'
+import { IOS_BACKUP_QUEUE_MAX_BYTES, IosStorageMirror } from './ios-storage.js'
+
+export { IOS_BACKUP_QUEUE_MAX_BYTES }
 
 /** 可注入的最小同步 uni 存储接口，便于平台端口独立测试。 */
 export interface AppStorageApi {
@@ -18,44 +21,61 @@ function writeFailure(error: unknown): StorageWrite {
     : { kind: 'failed', message }
 }
 
-/** App 存储适配器只转换宿主调用，不解释 SDK 记录内容。 */
+/** App 存储适配器只转换宿主调用，持久模式下将 iOS 镜像自愈委托给 IosStorageMirror。 */
 export class AppStoragePort implements StoragePort {
+  private readonly iosMirror: IosStorageMirror | null
 
   /** 保存同步 uni 存储 API，不在构造时读取或修改业务数据。 */
-  public constructor(private readonly api: AppStorageApi, public readonly persistentQueue = true) {}
+  public constructor(private readonly api: AppStorageApi, public readonly persistentQueue = true) {
+    this.iosMirror = persistentQueue ? new IosStorageMirror() : null
+  }
 
-  /** 将宿主读取结果区分为值、缺失、损坏或不可用；只接受字符串记录。 */
-  public async read(_area: StorageArea, key: string): Promise<StorageRead> {
-    if (_area === 'queue' && !this.persistentQueue) return { kind: 'missing' }
+  /** 将宿主读取结果区分为值、缺失、损坏或不可用；iOS 主存储丢失、截断或落后时用镜像自愈。 */
+  public async read(area: StorageArea, key: string): Promise<StorageRead> {
+    if (area === 'queue' && !this.persistentQueue) return { kind: 'missing' }
+    let primary: StorageRead
     try {
       const value = this.api.getStorageSync(key)
-      if (value === undefined || value === null || value === '') return { kind: 'missing' }
-      return typeof value === 'string' ? { kind: 'value', value } : { kind: 'corrupt', message: 'storage_value_not_string' }
+      primary = value === undefined || value === null || value === ''
+        ? { kind: 'missing' }
+        : typeof value === 'string' ? { kind: 'value', value } : { kind: 'corrupt', message: 'storage_value_not_string' }
     } catch (error) {
-      return { kind: 'unavailable', message: error instanceof Error ? error.message : undefined }
+      primary = { kind: 'unavailable', message: error instanceof Error ? error.message : undefined }
     }
+    return this.iosMirror === null
+      ? primary
+      : this.iosMirror.reconcileRead(area, key, primary, value => this.healPrimary(key, value))
   }
 
-  /** 以 Promise 端口包装同步写入，并将宿主异常转换为标准结果。 */
-  public async write(_area: StorageArea, key: string, value: string): Promise<StorageWrite> {
-    if (_area === 'queue' && !this.persistentQueue) return { kind: 'ok' }
+  /** 以 Promise 端口包装同步写入，并在持久模式下同步更新 iOS 镜像。 */
+  public async write(area: StorageArea, key: string, value: string): Promise<StorageWrite> {
+    if (area === 'queue' && !this.persistentQueue) return { kind: 'ok' }
+    let result: StorageWrite
     try {
       this.api.setStorageSync(key, value)
-      return { kind: 'ok' }
+      result = { kind: 'ok' }
     } catch (error) {
-      return writeFailure(error)
+      result = writeFailure(error)
     }
+    this.iosMirror?.mirrorWrite(area, key, value, result)
+    return result
   }
 
-  /** 仅删除调用方指定的 SDK 键，隔离宿主删除异常。 */
-  public async remove(_area: StorageArea, key: string): Promise<StorageWrite> {
-    if (_area === 'queue' && !this.persistentQueue) return { kind: 'ok' }
+  /** 仅删除调用方指定的 SDK 键，同时清理 iOS 镜像并隔离宿主删除异常。 */
+  public async remove(area: StorageArea, key: string): Promise<StorageWrite> {
+    if (area === 'queue' && !this.persistentQueue) return { kind: 'ok' }
+    this.iosMirror?.mirrorRemove(area, key)
     try {
       this.api.removeStorageSync(key)
       return { kind: 'ok' }
     } catch (error) {
       return writeFailure(error)
     }
+  }
+
+  /** 尽力将自愈后的最新镜像回写到主存储，不阻塞当前读取流程。 */
+  private healPrimary(key: string, value: string): void {
+    try { this.api.setStorageSync(key, value) } catch { /* 主存储暂不可写时保留内存自愈结果。 */ }
   }
 }
 
