@@ -15,6 +15,10 @@ export type IdentityRecordRead =
   | Readonly<{ kind: 'current'; identity: Identity }>
   | Readonly<{ kind: 'corrupt' }>
 
+export type IdentityEnvelopeRead =
+  | Readonly<{ kind: 'current'; identity: Identity; revision: number }>
+  | Readonly<{ kind: 'corrupt' }>
+
 export type IdentityUpdate = Readonly<{
   ok: boolean
   identity: Identity
@@ -64,13 +68,15 @@ function sameIdentity(left: Identity, right: Identity): boolean {
   return left.deviceId === right.deviceId && left.userId === right.userId && left.userKey === right.userKey && left.lastUserId === right.lastUserId
 }
 
-/** 写入带版本的 JSON 信封，分别保护每个已填充的身份字段。 */
-export function serializeIdentityRecord(identity: Identity, dataSourceId: string): string {
+/** 写入带版本的 JSON 信封，分别保护每个已填充的身份字段；可选附带单调修订号。 */
+export function serializeIdentityRecord(identity: Identity, dataSourceId: string, revision?: number): string {
   if (!validIdentity(identity)) throw new Error('identity_invalid')
   /** 保留匿名 null，按数据源分别保护已填充的身份字段。 */
   const protect = (value: string | null): string | null => value === null ? null : encryptIdentityValue(value, dataSourceId)
+  const validRevision = typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : undefined
   return JSON.stringify({
     version: 1,
+    ...(validRevision === undefined ? {} : { revision: validRevision }),
     expiresAt: null,
     cipher: GIO_IDENTITY_CIPHER,
     value: {
@@ -82,8 +88,8 @@ export function serializeIdentityRecord(identity: Identity, dataSourceId: string
   })
 }
 
-/** 校验并解码当前加密信封，损坏或未知密文返回 corrupt。 */
-export function readIdentityRecord(serialized: string, dataSourceId: string): IdentityRecordRead {
+/** 校验并解码当前加密信封与修订号，向后兼容历史无 revision 字段的 v1 记录。 */
+export function readIdentityEnvelope(serialized: string, dataSourceId: string): IdentityEnvelopeRead {
   let record: unknown
   try {
     record = JSON.parse(serialized)
@@ -106,7 +112,15 @@ export function readIdentityRecord(serialized: string, dataSourceId: string): Id
     userKey: decrypt(record.value.userKey),
     ...(hasLastUserId ? { lastUserId } : {}),
   }
-  return validIdentity(identity) ? { kind: 'current', identity } : { kind: 'corrupt' }
+  if (!validIdentity(identity)) return { kind: 'corrupt' }
+  const revision = typeof record.revision === 'number' && Number.isSafeInteger(record.revision) && record.revision >= 0 ? record.revision : 0
+  return { kind: 'current', identity, revision }
+}
+
+/** 校验并解码当前加密信封，损坏或未知密文返回 corrupt。 */
+export function readIdentityRecord(serialized: string, dataSourceId: string): IdentityRecordRead {
+  const decoded = readIdentityEnvelope(serialized, dataSourceId)
+  return decoded.kind === 'corrupt' ? decoded : { kind: 'current', identity: decoded.identity }
 }
 
 /** 应用公开 setUserId 语义，持久化时机由运行时决定。 */

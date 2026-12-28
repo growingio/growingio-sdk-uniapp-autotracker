@@ -34,4 +34,32 @@ describe('SessionPersistence', () => {
     expect(corrupt.removed()).toBe(1)
     await expect(new SessionPersistence(port({ kind: 'missing' }).port, 'gio:v1:source:session').hydrate()).resolves.toStrictEqual({ snapshot: null, source: 'missing' })
   })
+
+  it('skips unchanged session writes and retries after a failed write', async () => {
+    const writes: string[] = []
+    let failNext = false
+    const storage: StoragePort = {
+      persistentQueue: true,
+      read: async () => ({ kind: 'value', value: JSON.stringify({ version: 1, expiresAt: null, value: { sessionId: 's-1', lastCloseTime: 100 } }) }),
+      write: async (_area, _key, value) => {
+        if (failNext) {
+          failNext = false
+          return { kind: 'failed', message: 'busy' }
+        }
+        writes.push(value)
+        return { kind: 'ok' }
+      },
+      remove: async () => ({ kind: 'ok' }),
+    }
+    const persistence = new SessionPersistence(storage, 'gio:v1:source:session')
+    await persistence.hydrate()
+    await expect(persistence.persist({ sessionId: 's-1', lastCloseTime: 100 })).resolves.toStrictEqual({ kind: 'ok' })
+    expect(writes).toHaveLength(0)
+
+    failNext = true
+    await expect(persistence.persist({ sessionId: 's-1', lastCloseTime: 200 })).resolves.toStrictEqual({ kind: 'failed', message: 'busy' })
+    await expect(persistence.persist({ sessionId: 's-1', lastCloseTime: 200 })).resolves.toStrictEqual({ kind: 'ok' })
+    await expect(persistence.persist({ sessionId: 's-1', lastCloseTime: 200 })).resolves.toStrictEqual({ kind: 'ok' })
+    expect(writes).toHaveLength(1)
+  })
 })

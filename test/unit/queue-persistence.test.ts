@@ -283,4 +283,41 @@ describe('QueuePersistence', () => {
     expect(restored.snapshot()[0]?.event).toEqual(cleaned)
   })
 
+  it('队列状态未变化时 request 与 flush 跳过重复落盘，失败后允许重试', async () => {
+    let failNext = false
+    const values: string[] = []
+    const port: StoragePort = {
+      persistentQueue: true,
+      read: async () => ({ kind: 'value', value: JSON.stringify({ version: 1, revision: 2, entries: [{ requestId: 'q1', retryCount: 0, event: event(1) }] }) }),
+      write: async (_area, _key, next) => {
+        if (failNext) {
+          failNext = false
+          return { kind: 'failed' }
+        }
+        values.push(next)
+        return { kind: 'ok' }
+      },
+      remove: async () => ({ kind: 'ok' }),
+    }
+    const timers: Array<() => void> = []
+    const persistence = new QueuePersistence(port, 'queue', {
+      setTimeout: (callback) => { timers.push(callback); return timers.length },
+      clearTimeout: () => undefined,
+      delayMs: 1000,
+    })
+    const queue = new EventQueue()
+    await expect(persistence.hydrate(queue)).resolves.toBe('restored')
+    persistence.request(queue)
+    expect(timers).toHaveLength(0)
+    expect(persistence.flush(queue)).toBeNull()
+    expect(values).toHaveLength(0)
+
+    queue.enqueue(event(2))
+    failNext = true
+    await expect(persistence.flush(queue)).resolves.toEqual({ kind: 'failed' })
+    await expect(persistence.flush(queue)).resolves.toEqual({ kind: 'ok' })
+    expect(values).toHaveLength(1)
+    expect(persistence.flush(queue)).toBeNull()
+  })
+
 })

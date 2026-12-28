@@ -44,4 +44,24 @@ describe('IdentityPersistence', () => {
     expect(corrupt.removals).toStrictEqual(['gio:v1:source:identity'])
     expect(corrupt.writes).toHaveLength(1)
   })
+
+  it('advances monotonic revision on writes and stays backward-compatible with revisionless v1 records', async () => {
+    const legacyV1 = serializeIdentityRecord({ deviceId: 'visitor', userId: null, userKey: null }, 'source')
+    expect(JSON.parse(legacyV1).revision).toBeUndefined()
+    const backend = port({ kind: 'value', value: legacyV1 })
+    const persistence = new IdentityPersistence(backend.port, 'gio:v1:source:identity', 'source', () => 'unused')
+    await expect(persistence.hydrate()).resolves.toStrictEqual({
+      identity: { deviceId: 'visitor', userId: null, userKey: null }, source: 'restored',
+    })
+    await persistence.persist({ deviceId: 'visitor', userId: 'u1', userKey: null })
+    await persistence.persist({ deviceId: 'visitor', userId: 'u2', userKey: null })
+    expect(JSON.parse(backend.writes[0]!).revision).toBe(1)
+    expect(JSON.parse(backend.writes[1]!).revision).toBe(2)
+
+    const revBackend = port({ kind: 'value', value: backend.writes[1]! })
+    const restarted = new IdentityPersistence(revBackend.port, 'gio:v1:source:identity', 'source', () => 'unused')
+    await restarted.hydrate()
+    await restarted.persist({ deviceId: 'visitor', userId: 'u3', userKey: null })
+    expect(JSON.parse(revBackend.writes[0]!).revision).toBe(3)
+  })
 })
