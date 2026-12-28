@@ -150,6 +150,7 @@ const DEFAULT_LIMITS: BootstrapBufferLimits = {
 /** 状态和系统上下文恢复前保存有界 JSON 快照，不驱逐先前意图。 */
 export class BootstrapBuffer {
   private readonly serialized: string[] = []
+  private totalBytes = 2
 
   /** 注入初始化暂存的条数和字节上限。 */
   public constructor(private readonly limits: BootstrapBufferLimits = DEFAULT_LIMITS) {}
@@ -163,9 +164,10 @@ export class BootstrapBuffer {
       return false
     }
     if (value === undefined || this.serialized.length >= this.limits.maxItems) return false
-    const candidate = `[${this.serialized.concat(value).join(',')}]`
-    if (utf8ByteLength(candidate) > this.limits.maxBytes) return false
+    const addedBytes = utf8ByteLength(value) + (this.serialized.length === 0 ? 0 : 1)
+    if (this.totalBytes + addedBytes > this.limits.maxBytes) return false
     this.serialized.push(value)
+    this.totalBytes += addedBytes
     return true
   }
 
@@ -173,6 +175,7 @@ export class BootstrapBuffer {
   public drain(): readonly unknown[] {
     const values = JSON.parse(`[${this.serialized.join(',')}]`) as unknown[]
     this.serialized.splice(0, this.serialized.length)
+    this.totalBytes = 2
     return values
   }
 

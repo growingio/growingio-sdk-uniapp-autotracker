@@ -285,4 +285,17 @@ describe('EventQueue', () => {
     queue.enqueue(event(3, 'x'.repeat(20)))
     expect(queue.nextBatch().map((entry) => entry.event.eventSequenceId)).toStrictEqual([1])
   })
+
+  it('computes maxEventSequenceId without cloning queue entries', () => {
+    const queue = new EventQueue()
+    expect(queue.maxEventSequenceId()).toBe(0)
+    queue.enqueue({ eventType: 'APP_CLOSED', timestamp: 100 } as ProtocolEvent)
+    expect(queue.maxEventSequenceId()).toBe(0)
+    queue.enqueue(event(7))
+    queue.enqueue(event(15))
+    queue.enqueue(event(9))
+    expect(queue.maxEventSequenceId()).toBe(15)
+    queue.remove(['q3'])
+    expect(queue.maxEventSequenceId()).toBe(9)
+  })
 })

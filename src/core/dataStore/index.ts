@@ -44,6 +44,13 @@ export class EventSequence {
     if (this.currentValue >= Number.MAX_SAFE_INTEGER) throw new Error('event_sequence_overflow')
     return this.currentValue + 1
   }
+
+  /** 延迟恢复历史序号后整体平移当前计数，避免与历史事件或本次暂存事件冲突。 */
+  public advanceBy(offset: number): void {
+    if (!Number.isSafeInteger(offset) || offset <= 0) return
+    if (this.currentValue > Number.MAX_SAFE_INTEGER - offset) throw new Error('event_sequence_overflow')
+    this.currentValue += offset
+  }
 }
 
 export type EventComposeInput = Readonly<{

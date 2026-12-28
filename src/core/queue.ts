@@ -55,7 +55,10 @@ export const APP_QUEUE_LIMITS: QueueLimits = {
 
 // 为持久化信封预留最长合法修订号，容量判断包含实际落盘字段。
 const QUEUE_ENVELOPE_BYTES = '{"version":1,"revision":9007199254740991,"entries":[]}'.length
+// requestId 为纯 ASCII（q<digits>），retryCount 为非负安全整数，单条包装开销固定。
+const QUEUE_ENTRY_OVERHEAD_BYTES = '{"requestId":"","event":,"retryCount":}'.length
 type EncodedEvent = Readonly<{ json: string; bytes: number; entryBytes: number }>
+type ParsedRestoredEntry = Readonly<{ requestId: string; retryCount: number; json: string; bytes: number; entryBytes: number }>
 type QueueSnapshotNode = Readonly<{ entry: QueueEntry; json: string; previous: QueueSnapshotNode | null }>
 
 /** 拼接内部生成的条目包装；事件已经是独立 JSON，不能再次执行业务序列化逻辑。 */
@@ -95,6 +98,7 @@ export class EventQueue {
   private persistenceDirty = false
   private nextExpiryAt = Infinity
   private removedRevision = 0
+  private mutationRevision = 0
   private nextRequestNumber = 1
   private restoreDropped = 0
 
@@ -135,6 +139,11 @@ export class EventQueue {
     return this.removedRevision
   }
 
+  /** 每次入队、删除、递增重试或恢复都会推进状态修订号，供持久层跳过无变化的重复落盘。 */
+  public stateRevision(): number {
+    return this.mutationRevision
+  }
+
   /** 读取事件当前的持久重试计数；事件不在队列时返回 null。 */
   public retryCountOf(requestId: string): number | null {
     if (!this.encoded.has(requestId)) return null
@@ -162,7 +171,7 @@ export class EventQueue {
 
     const requestId = this.allocateRequestId()
     const entry = { requestId, event: normalized, retryCount: 0 }
-    const entryBytes = utf8ByteLength(encodeEntry(entry, serialized))
+    const entryBytes = QUEUE_ENTRY_OVERHEAD_BYTES + requestId.length + byteLength + 1
     if (QUEUE_ENVELOPE_BYTES + entryBytes > this.limits.maxPersistedBytes || this.limits.maxItems < 1) return { ok: false, code: 'queue_full' }
     let evicted = 0
     if (evict) {
@@ -190,6 +199,7 @@ export class EventQueue {
     this.nextExpiryAt = Math.min(this.nextExpiryAt, this.eventExpiry(normalized))
     this.persistedBytes = nextBytes
     this.serializedSnapshot = null
+    this.advanceMutationRevision()
     return evicted > 0 ? { ok: true, requestId, evicted } : { ok: true, requestId }
   }
 
@@ -247,6 +257,7 @@ export class EventQueue {
     if (removed) {
       this.invalidateSnapshots()
       this.advanceRemovalRevision()
+      this.advanceMutationRevision()
       if (this.entries.length === 0) this.nextExpiryAt = Infinity
     }
   }
@@ -254,6 +265,7 @@ export class EventQueue {
   /** 只增加指定事件的已用重试次数，供持久化与后续批次分组。 */
   public incrementRetries(requestIds: readonly string[]): void {
     const ids = new Set(requestIds)
+    let changed = false
     for (let index = 0; index < this.entries.length; index += 1) {
       const entry = this.entries[index]!
       if (ids.has(entry.requestId) && entry.retryCount < Number.MAX_SAFE_INTEGER) {
@@ -265,8 +277,12 @@ export class EventQueue {
         this.entries[index] = next
         this.encoded.set(entry.requestId, { ...encoded, entryBytes: encoded.entryBytes + extraBytes })
         this.persistedBytes += extraBytes
-        this.invalidateSnapshots()
+        changed = true
       }
+    }
+    if (changed) {
+      this.invalidateSnapshots()
+      this.advanceMutationRevision()
     }
   }
 
@@ -279,41 +295,42 @@ export class EventQueue {
     this.restoreDropped = 0
     if (!Array.isArray(entries)) return false
     const seen = new Set<string>()
-    const normalized: QueueEntry[] = []
+    const parsed: ParsedRestoredEntry[] = []
     for (const raw of entries) {
-      if (!this.validEntry(raw) || seen.has(raw.requestId)) continue
-      const entry = raw as QueueEntry
-      seen.add(entry.requestId)
-      normalized.push({ requestId: entry.requestId, event: cloneEvent(JSON.stringify(entry.event))!, retryCount: entry.retryCount })
+      const item = this.parseRestoredEntry(raw)
+      if (item === null || seen.has(item.requestId)) continue
+      seen.add(item.requestId)
+      parsed.push(item)
     }
-    if ((entries.length > 0 && normalized.length === 0) || (strict && normalized.length !== entries.length)) { this.restoreDropped = entries.length - normalized.length; return false }
-    const encodedList = normalized.map(entry => {
-      const json = JSON.stringify(entry.event)
-      return { json, bytes: utf8ByteLength(json), entryBytes: utf8ByteLength(encodeEntry(entry, json)) }
-    })
+    if ((entries.length > 0 && parsed.length === 0) || (strict && parsed.length !== entries.length)) {
+      this.restoreDropped = entries.length - parsed.length
+      return false
+    }
     // 容量不足时从最旧条目开始舍弃，与入队时的淘汰顺序一致。
     let first = 0
-    let persistedBytes = QUEUE_ENVELOPE_BYTES + encodedList.reduce((sum, entry) => sum + entry.entryBytes, 0) + Math.max(0, normalized.length - 1)
-    while (first < normalized.length && (normalized.length - first > this.limits.maxItems || persistedBytes > this.limits.maxPersistedBytes)) {
-      persistedBytes -= encodedList[first]!.entryBytes + (normalized.length - first > 1 ? 1 : 0)
+    let persistedBytes = QUEUE_ENVELOPE_BYTES + parsed.reduce((sum, item) => sum + item.entryBytes, 0) + Math.max(0, parsed.length - 1)
+    while (first < parsed.length && (parsed.length - first > this.limits.maxItems || persistedBytes > this.limits.maxPersistedBytes)) {
+      persistedBytes -= parsed[first]!.entryBytes + (parsed.length - first > 1 ? 1 : 0)
       first += 1
     }
-    const kept = normalized.slice(first)
+    const kept = parsed.slice(first)
     this.restoreDropped = entries.length - kept.length
     if ((entries.length > 0 && kept.length === 0) || (strict && this.restoreDropped > 0)) return false
     this.entries.length = 0
-    for (const entry of kept) this.entries.push(entry)
     this.encoded.clear()
-    kept.forEach((entry, index) => this.encoded.set(entry.requestId, encodedList[first + index]!))
+    let largestRequestNumber = 0
+    for (const item of kept) {
+      this.entries.push({ requestId: item.requestId, event: cloneEvent(item.json)!, retryCount: item.retryCount })
+      this.encoded.set(item.requestId, { json: item.json, bytes: item.bytes, entryBytes: item.entryBytes })
+      const requestNumber = Number(item.requestId.slice(1))
+      if (requestNumber > largestRequestNumber) largestRequestNumber = requestNumber
+    }
     this.persistedBytes = persistedBytes
     this.invalidateSnapshots()
     this.advanceRemovalRevision()
+    this.advanceMutationRevision()
     this.nextExpiryAt = kept.length === 0 ? Infinity : -Infinity
     this.claimed.clear()
-    const largestRequestNumber = kept.reduce((largest, entry) => {
-      const match = /^q(\d+)$/.exec(entry.requestId)
-      return match === null ? largest : Math.max(largest, Number(match[1]))
-    }, 0)
     this.nextRequestNumber = largestRequestNumber === Number.MAX_SAFE_INTEGER ? 1 : largestRequestNumber + 1
     return true
   }
@@ -321,6 +338,17 @@ export class EventQueue {
   /** 最近一次 restore 丢弃的条目数（无效、重复或超出容量），供持久层决定是否重写清理后的快照。 */
   public lastRestoreDropped(): number {
     return this.restoreDropped
+  }
+
+  /** 读取队列中所有事件的最大序号，供冷启动与延迟恢复推进全局序号而无需深拷贝整队。 */
+  public maxEventSequenceId(): number {
+    let largest = 0
+    for (const entry of this.entries) {
+      if (typeof entry.event.eventSequenceId === 'number' && entry.event.eventSequenceId > largest) {
+        largest = entry.event.eventSequenceId
+      }
+    }
+    return largest
   }
 
   /** 生成不与当前队列冲突的标识，到达安全整数上限后循环寻找空位。 */
@@ -383,20 +411,29 @@ export class EventQueue {
     this.removedRevision = this.removedRevision === Number.MAX_SAFE_INTEGER ? 0 : this.removedRevision + 1
   }
 
-  /** 校验缓存条目、请求标识、重试次数和完整协议，阻止损坏数据恢复。 */
-  private validEntry(entry: unknown): entry is QueueEntry {
-    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return false
+  /** 维护队列内容修订号，供持久层识别是否发生未落盘变更。 */
+  private advanceMutationRevision(): void {
+    this.mutationRevision = this.mutationRevision === Number.MAX_SAFE_INTEGER ? 1 : this.mutationRevision + 1
+  }
+
+  /** 校验缓存条目、请求标识、重试次数和完整协议，单遍产出序列化文本及精确字节预算。 */
+  private parseRestoredEntry(entry: unknown): ParsedRestoredEntry | null {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return null
     const candidate = entry as Readonly<Record<string, unknown>>
     if (typeof candidate.requestId !== 'string' || candidate.requestId.length === 0
       || typeof candidate.retryCount !== 'number' || !Number.isSafeInteger(candidate.retryCount) || candidate.retryCount < 0
-      || typeof candidate.event !== 'object' || candidate.event === null || Array.isArray(candidate.event)) return false
+      || typeof candidate.event !== 'object' || candidate.event === null || Array.isArray(candidate.event)) return null
     const requestNumber = /^q([1-9]\d*)$/.exec(candidate.requestId)?.[1]
-    if (requestNumber === undefined || !Number.isSafeInteger(Number(requestNumber))) return false
+    if (requestNumber === undefined || !Number.isSafeInteger(Number(requestNumber))) return null
     const serialized = serializedEvent(candidate.event as ProtocolEvent)
-    if (serialized === null || utf8ByteLength(serialized) > this.limits.maxEventBytes || utf8ByteLength(`[${serialized}]`) > this.limits.maxBatchBytes) return false
+    if (serialized === null) return null
+    const bytes = utf8ByteLength(serialized)
+    if (bytes > this.limits.maxEventBytes || bytes + 2 > this.limits.maxBatchBytes) return null
     const event = candidate.event as ProtocolEvent
-    if (typeof event.eventType !== 'string') return false
+    if (typeof event.eventType !== 'string') return null
     const rebuilt = this.buildEvent(event.eventType, event, true)
-    return rebuilt.ok && JSON.stringify(rebuilt.event) === serialized
+    if (!rebuilt.ok || JSON.stringify(rebuilt.event) !== serialized) return null
+    const entryBytes = QUEUE_ENTRY_OVERHEAD_BYTES + candidate.requestId.length + bytes + String(candidate.retryCount).length
+    return { requestId: candidate.requestId, retryCount: candidate.retryCount, json: serialized, bytes, entryBytes }
   }
 }
